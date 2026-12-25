@@ -80,3 +80,49 @@ python bot.py
 - `/addchannel -1001234567890 https://t.me/+invite` — yopiq kanalni ulash
 - `/backup` — bazani yuklab olish
 - `/cancel` — joriy amalni bekor qilish
+
+## FilmsIn.uz katalog API
+
+Bot servisi endi FilmsIn.uz frontendiga katalog ma'lumotlarini JSON ko'rinishida bera oladi. Mavjud Telegram bot buyruqlari saqlangan; kino jadvaliga qo'shimcha metadata ustunlari xavfsiz tarzda avtomatik qo'shiladi.
+
+### Ochiq API endpointlari
+
+- `GET /api/health` — API holati.
+- `GET /api/movies` — kino katalogi. Query parametrlari: `search`, `genre`, `featured=true`, `limit` (1–100), `offset`.
+- `GET /api/movies/123` — bitta kino tafsilotlari.
+- `GET /api/genres` — janrlar va kino soni.
+
+API javobida Telegram `file_id` yoki bot tokeni berilmaydi. Har bir kino uchun `telegram_url` deep-link qaytariladi; u foydalanuvchini botga kerakli kino kodi bilan olib boradi.
+
+### Admin metadata API
+
+`PATCH /api/admin/movies/123` — kino tavsifi, janri, yili, davomiyligi, poster URL'i va featured holatini yangilaydi.
+
+Header:
+`Authorization: Bearer <ADMIN_API_KEY>`
+
+JSON misoli:
+```json
+{
+  "description": "Film haqida qisqacha ma'lumot",
+  "genre": "Fantastika",
+  "year": 2026,
+  "duration": "2 soat 10 daqiqa",
+  "poster_url": "https://example.com/poster.jpg",
+  "is_featured": true
+}
+```
+
+Render Environment Variables:
+- `ADMIN_API_KEY` — uzun, tasodifiy maxfiy kalit.
+- `FRONTEND_ORIGINS` — vergul bilan ajratilgan ruxsat etilgan frontend originlari. Masalan: `https://filmsin.uz,https://www.filmsin.uz`.
+
+Lokal frontend uchun `http://localhost:5500` ham qo'shilgan.
+
+### Muhim: video playback
+
+Hozirgi bosqich katalogni saytga ulaydi va videoni Telegram bot orqali olish deep-linkini beradi. Telegram'dagi katta kino fayllarini brauzerda bevosita oqimli ko'rsatish alohida media-delivery yechimini talab qiladi; bot tokeni yoki `file_id` frontendga chiqarilmaydi. Telegram Bot API orqali oddiy fayl yuklab olish hajmi cheklovlari bor, shuning uchun bu endpointni hozircha video stream deb hisoblamang.
+
+### Saqlash joyi
+
+Mavjud bot konfiguratsiyasidagi `STORAGE_CHANNEL_ID` hozir yopiq Telegram kanalini kutadi. Saqlash guruhi ishlatilsa, uning chat ID'si va botning guruhdagi ruxsatlari alohida tekshirilishi kerak. Bu API qo'shilishi saqlash manzilini o'zgartirmaydi.
