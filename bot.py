@@ -238,6 +238,11 @@ class AddMovie(StatesGroup):
     video = State()
     code = State()
     title = State()
+    genre = State()
+    description = State()
+    year = State()
+    duration = State()
+    poster = State()
 
 
 class DeleteMovie(StatesGroup):
@@ -410,20 +415,108 @@ async def receive_movie_code(message: Message, state: FSMContext):
 
 
 @admin.message(AddMovie.title, F.text)
-async def receive_movie_title(message: Message, state: FSMContext, bot: Bot):
+async def receive_movie_title(message: Message, state: FSMContext):
     title = message.text.strip()[:200]
     if not title:
         await message.answer("Kino nomi bo'sh bo'lmasligi kerak.")
         return
+    await state.update_data(title=title)
+    await state.set_state(AddMovie.genre)
+    await message.answer("🎭 Kino janrini yozing (masalan: Jangari, Drama, Fantastika). O'tkazish: /skip")
 
+
+@admin.message(AddMovie.genre, Command("skip"))
+async def skip_movie_genre(message: Message, state: FSMContext):
+    await state.update_data(genre="Boshqa")
+    await state.set_state(AddMovie.description)
+    await message.answer("📝 Kino haqida qisqacha tavsif yozing. O'tkazish: /skip")
+
+
+@admin.message(AddMovie.genre, F.text)
+async def receive_movie_genre(message: Message, state: FSMContext):
+    await state.update_data(genre=message.text.strip()[:60] or "Boshqa")
+    await state.set_state(AddMovie.description)
+    await message.answer("📝 Kino haqida qisqacha tavsif yozing. O'tkazish: /skip")
+
+
+@admin.message(AddMovie.description, Command("skip"))
+async def skip_movie_description(message: Message, state: FSMContext):
+    await state.update_data(description="")
+    await state.set_state(AddMovie.year)
+    await message.answer("📅 Film chiqqan yilini yozing (masalan: 2024). O'tkazish: /skip")
+
+
+@admin.message(AddMovie.description, F.text)
+async def receive_movie_description(message: Message, state: FSMContext):
+    await state.update_data(description=message.text.strip()[:1500])
+    await state.set_state(AddMovie.year)
+    await message.answer("📅 Film chiqqan yilini yozing (masalan: 2024). O'tkazish: /skip")
+
+
+@admin.message(AddMovie.year, Command("skip"))
+async def skip_movie_year(message: Message, state: FSMContext):
+    await state.update_data(year=None)
+    await state.set_state(AddMovie.duration)
+    await message.answer("⏱ Davomiyligini yozing (masalan: 2 soat 15 daqiqa). O'tkazish: /skip")
+
+
+@admin.message(AddMovie.year, F.text)
+async def receive_movie_year(message: Message, state: FSMContext):
+    raw = message.text.strip()
+    if not raw.isdigit() or not 1888 <= int(raw) <= 2200:
+        await message.answer("Yilni 1888–2200 oralig'ida raqam bilan kiriting yoki /skip yozing.")
+        return
+    await state.update_data(year=int(raw))
+    await state.set_state(AddMovie.duration)
+    await message.answer("⏱ Davomiyligini yozing (masalan: 2 soat 15 daqiqa). O'tkazish: /skip")
+
+
+@admin.message(AddMovie.duration, Command("skip"))
+async def skip_movie_duration(message: Message, state: FSMContext):
+    await state.update_data(duration="")
+    await state.set_state(AddMovie.poster)
+    await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
+
+
+@admin.message(AddMovie.duration, F.text)
+async def receive_movie_duration(message: Message, state: FSMContext):
+    await state.update_data(duration=message.text.strip()[:40])
+    await state.set_state(AddMovie.poster)
+    await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
+
+
+async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = ""):
     data = await state.get_data()
     await db.run(
-        "INSERT INTO movies(code, file_id, kind, title, norm) VALUES(?, ?, ?, ?, ?)",
-        data["code"], data["file_id"], data["kind"], title, normalize(title),
+        "INSERT INTO movies(code, file_id, kind, title, norm, description, genre, year, duration, poster_url) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        data["code"], data["file_id"], data["kind"], data["title"], normalize(data["title"]),
+        data.get("description", ""), data.get("genre", "Boshqa"), data.get("year"),
+        data.get("duration", ""), poster_url,
     )
     await state.clear()
     username = (await bot.me()).username
-    await message.answer(f"✅ Saqlandi!\nHavola: https://t.me/{username}?start={data['code']}")
+    await message.answer(
+        f"✅ <b>Kino katalogga qo'shildi!</b>\n"
+        f"🎬 {html.escape(data['title'])}\n"
+        f"🔢 Kod: <code>{data['code']}</code>\n"
+        f"🎭 Janr: {html.escape(data.get('genre', 'Boshqa'))}\n"
+        f"Havola: https://t.me/{username}?start={data['code']}"
+    )
+
+
+@admin.message(AddMovie.poster, Command("skip"))
+async def skip_movie_poster(message: Message, state: FSMContext, bot: Bot):
+    await finish_movie_creation(message, state, bot)
+
+
+@admin.message(AddMovie.poster, F.text)
+async def receive_movie_poster(message: Message, state: FSMContext, bot: Bot):
+    url = message.text.strip()
+    if not url.startswith(("https://", "http://")):
+        await message.answer("Poster uchun to'liq http:// yoki https:// URL yuboring yoki /skip yozing.")
+        return
+    await finish_movie_creation(message, state, bot, url[:1000])
 
 
 @admin.message(DeleteMovie.code, F.text)
