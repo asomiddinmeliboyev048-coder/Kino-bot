@@ -35,6 +35,13 @@ try:
 except ValueError as exc:
     raise RuntimeError("ADMIN_IDS must be comma-separated Telegram numeric IDs") from exc
 
+try:
+    STORAGE_CHANNEL_ID = int(os.getenv("STORAGE_CHANNEL_ID", "0"))
+except ValueError as exc:
+    raise RuntimeError("STORAGE_CHANNEL_ID must be a Telegram channel ID") from exc
+if not STORAGE_CHANNEL_ID:
+    raise RuntimeError("STORAGE_CHANNEL_ID is required: add the bot as admin to your private storage channel")
+
 DB_PATH = os.getenv("DB_PATH", "data/kino.db")
 Path(DB_PATH).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
 PORT = int(os.getenv("PORT", "10000"))
@@ -338,13 +345,32 @@ async def delete_channel(callback: CallbackQuery):
 
 
 @admin.message(AddMovie.video, F.video | F.document)
-async def receive_movie_file(message: Message, state: FSMContext):
+async def receive_movie_file(message: Message, state: FSMContext, bot: Bot):
     media = message.video or message.document
     kind = "video" if message.video else "document"
+
+    # Har bir media avval bot boshqaradigan yopiq saqlash kanaliga nusxalanadi.
+    try:
+        await bot.copy_message(
+            chat_id=STORAGE_CHANNEL_ID,
+            from_chat_id=message.chat.id,
+            message_id=message.message_id,
+        )
+    except TelegramAPIError:
+        logging.exception("Kinoni yopiq saqlash kanaliga nusxalab bo'lmadi")
+        await message.answer(
+            "❌ Saqlash kanaliga yuborib bo'lmadi. "
+            "Bot kanalga admin qilinganini va STORAGE_CHANNEL_ID to'g'riligini tekshiring."
+        )
+        return
+
     next_code = (await db.one("SELECT COALESCE(MAX(code), 99) + 1 FROM movies"))[0]
     await state.update_data(file_id=media.file_id, kind=kind)
     await state.set_state(AddMovie.code)
-    await message.answer(f"🔢 Kino kodini yuboring. Tavsiya: <code>{next_code}</code>")
+    await message.answer(
+        f"☁️ Yopiq saqlash kanaliga nusxalandi.\n"
+        f"🔢 Kino kodini yuboring. Tavsiya: <code>{next_code}</code>"
+    )
 
 
 @admin.message(AddMovie.video)
