@@ -27,7 +27,7 @@ def _normalize(value: str) -> str:
 def _allowed_origins() -> set[str]:
     raw = os.getenv(
         "FRONTEND_ORIGINS",
-        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5500,http://127.0.0.1:5500",
+        "https://fillmsin.vercel.app,http://localhost:3000,http://127.0.0.1:3000,http://localhost:5500,http://127.0.0.1:5500",
     )
     return {item.strip().rstrip("/") for item in raw.split(",") if item.strip()}
 
