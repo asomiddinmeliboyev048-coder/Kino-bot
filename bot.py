@@ -1,13 +1,14 @@
-"""Kino bot: aiogram 3 + SQLite, Render web health endpoint."""
+"""Kino bot: aiogram 3 + Supabase PostgreSQL, Render web health endpoint."""
 import asyncio
 import contextlib
 import html
 import logging
 import os
-import time
-from pathlib import Path
+import io
+import json
+import zipfile
 
-import aiosqlite
+import asyncpg
 from aiohttp import web
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -17,7 +18,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup,
-    KeyboardButton, Message, ReplyKeyboardMarkup,
+    KeyboardButton, Message, ReplyKeyboardMarkup, BufferedInputFile,
 )
 from dotenv import load_dotenv
 from filmsin_api import cors_middleware, setup_api_routes
@@ -43,8 +44,7 @@ except ValueError as exc:
 if not STORAGE_CHANNEL_ID:
     raise RuntimeError("STORAGE_CHANNEL_ID is required: set the private storage channel or supergroup chat ID")
 
-DB_PATH = os.getenv("DB_PATH", "data/kino.db")
-Path(DB_PATH).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 PORT = int(os.getenv("PORT", "10000"))
 
 TOP = "🔥 Top 10"
@@ -57,73 +57,87 @@ CANCEL = "❌ Bekor qilish"
 
 
 class Database:
+    """PostgreSQL adapter; existing bot SQL keeps its ? placeholders."""
     def __init__(self):
-        self.conn = None
+        self.pool = None
 
-    async def open(self, path: str):
-        self.conn = await aiosqlite.connect(path)
-        self.conn.row_factory = aiosqlite.Row
-        await self.conn.execute("PRAGMA journal_mode=WAL")
-        await self.conn.execute("PRAGMA busy_timeout=5000")
-        await self.conn.executescript("""
+    async def open(self):
+        if not DATABASE_URL:
+            raise RuntimeError("DATABASE_URL is required. Add the Supabase PostgreSQL connection string in Render.")
+        self.pool = await asyncpg.create_pool(
+            dsn=DATABASE_URL, min_size=1, max_size=5, command_timeout=60, ssl="require"
+        )
+        await self.pool.execute("""
             CREATE TABLE IF NOT EXISTS users(
-                id INTEGER PRIMARY KEY,
-                name TEXT,
-                joined TEXT DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER DEFAULT 1
+                id BIGINT PRIMARY KEY, name TEXT,
+                joined TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                active SMALLINT NOT NULL DEFAULT 1
             );
             CREATE TABLE IF NOT EXISTS movies(
-                code INTEGER PRIMARY KEY,
-                file_id TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                title TEXT NOT NULL,
-                norm TEXT NOT NULL,
-                views INTEGER DEFAULT 0
+                code INTEGER PRIMARY KEY, file_id TEXT NOT NULL, kind TEXT NOT NULL,
+                title TEXT NOT NULL, norm TEXT NOT NULL, views INTEGER NOT NULL DEFAULT 0,
+                description TEXT NOT NULL DEFAULT '', genre TEXT NOT NULL DEFAULT 'Boshqa',
+                year INTEGER, duration TEXT NOT NULL DEFAULT '',
+                poster_url TEXT NOT NULL DEFAULT '', is_featured SMALLINT NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS channels(
-                chat_id INTEGER PRIMARY KEY,
-                title TEXT,
-                url TEXT
+                chat_id BIGINT PRIMARY KEY, title TEXT, url TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_movies_norm ON movies(norm);
             CREATE INDEX IF NOT EXISTS idx_movies_views ON movies(views DESC);
             CREATE INDEX IF NOT EXISTS idx_users_active ON users(active);
+            CREATE INDEX IF NOT EXISTS idx_movies_genre ON movies(genre);
         """)
-        # Safe additive migration: keep all existing movie records and bot workflows.
-        existing_columns = {
-            row["name"] for row in await (await self.conn.execute("PRAGMA table_info(movies)")).fetchall()
-        }
-        migrations = {
-            "description": "ALTER TABLE movies ADD COLUMN description TEXT NOT NULL DEFAULT ''",
-            "genre": "ALTER TABLE movies ADD COLUMN genre TEXT NOT NULL DEFAULT 'Boshqa'",
-            "year": "ALTER TABLE movies ADD COLUMN year INTEGER",
-            "duration": "ALTER TABLE movies ADD COLUMN duration TEXT NOT NULL DEFAULT ''",
-            "poster_url": "ALTER TABLE movies ADD COLUMN poster_url TEXT NOT NULL DEFAULT ''",
-            "is_featured": "ALTER TABLE movies ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0",
-        }
-        for column, statement in migrations.items():
-            if column not in existing_columns:
-                await self.conn.execute(statement)
-        await self.conn.execute("CREATE INDEX IF NOT EXISTS idx_movies_genre ON movies(genre)")
-        await self.conn.commit()
+        logging.info("Supabase PostgreSQL connection established")
+
+    @staticmethod
+    def _prepare(sql: str, args):
+        sql = sql.replace("instr(norm, ?)", "strpos(norm, ?)")
+        sql = sql.replace("INSERT OR REPLACE INTO channels", "INSERT INTO channels")
+        if "INSERT INTO channels" in sql and "ON CONFLICT" not in sql:
+            sql = sql.rstrip().rstrip(";") + (
+                " ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title, url=EXCLUDED.url"
+            )
+        parts = sql.split("?")
+        prepared = parts[0]
+        for index, part in enumerate(parts[1:], start=1):
+            prepared += "$" + str(index) + part
+        return prepared, args
 
     async def run(self, sql: str, *args) -> int:
-        cursor = await self.conn.execute(sql, args)
-        await self.conn.commit()
-        return cursor.rowcount
+        prepared, values = self._prepare(sql, args)
+        result = await self.pool.execute(prepared, *values)
+        if result.startswith(("UPDATE ", "INSERT ", "DELETE ")):
+            try:
+                return int(result.rsplit(" ", 1)[-1])
+            except ValueError:
+                return 0
+        return 0
 
     async def all(self, sql: str, *args):
-        cursor = await self.conn.execute(sql, args)
-        return await cursor.fetchall()
+        prepared, values = self._prepare(sql, args)
+        return await self.pool.fetch(prepared, *values)
 
     async def one(self, sql: str, *args):
-        rows = await self.all(sql, *args)
-        return rows[0] if rows else None
+        prepared, values = self._prepare(sql, args)
+        return await self.pool.fetchrow(prepared, *values)
+
+    async def export_backup(self) -> bytes:
+        payload = {}
+        async with self.pool.acquire() as connection:
+            for table in ("users", "movies", "channels"):
+                rows = await connection.fetch(f"SELECT * FROM {table} ORDER BY 1")
+                payload[table] = [dict(row) for row in rows]
+        raw = json.dumps(payload, ensure_ascii=False, default=str, indent=2).encode("utf-8")
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
+            zipped.writestr("filmsin-backup.json", raw)
+        return archive.getvalue()
 
     async def close(self):
-        if self.conn:
-            await self.conn.close()
-            self.conn = None
+        if self.pool:
+            await self.pool.close()
+            self.pool = None
 
 
 db = Database()
@@ -286,7 +300,8 @@ async def show_stats(message: Message, state: FSMContext):
     movies, views = await db.one("SELECT COUNT(*), COALESCE(SUM(views), 0) FROM movies")
     today = (await db.one(
         "SELECT COUNT(*) FROM users "
-        "WHERE date(joined, '+5 hours') = date('now', '+5 hours')"
+        "WHERE (joined AT TIME ZONE 'Asia/Tashkent')::date = "
+        "(NOW() AT TIME ZONE 'Asia/Tashkent')::date"
     ))[0]
     await message.answer(
         f"👥 Foydalanuvchilar: {users} (faol: {active})\n"
@@ -346,7 +361,11 @@ async def add_channel(message: Message, command: CommandObject, bot: Bot):
 
 @admin.message(Command("backup"))
 async def backup_database(message: Message):
-    await message.answer_document(FSInputFile(DB_PATH))
+    archive = await db.export_backup()
+    await message.answer_document(
+        BufferedInputFile(archive, filename="filmsin-backup.zip"),
+        caption="Supabase bazasining JSON zaxira nusxasi.",
+    )
 
 
 @admin.message(Command("admin"))
@@ -354,7 +373,7 @@ async def admin_help(message: Message):
     await message.answer(
         "🛠 <b>Admin buyruqlari</b>\n"
         "/addchannel @kanal — kanal ulash\n"
-        "/backup — SQLite bazasini olish\n"
+        "/backup — Supabase bazasini zaxiralash\n"
         "/cancel — joriy amalni bekor qilish"
     )
 
@@ -693,7 +712,7 @@ async def main():
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     )
-    await db.open(DB_PATH)
+    await db.open()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
     dispatcher = Dispatcher()
     dispatcher.message.outer_middleware(UserMiddleware())
