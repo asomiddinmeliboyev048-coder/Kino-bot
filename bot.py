@@ -20,6 +20,7 @@ from aiogram.types import (
     KeyboardButton, Message, ReplyKeyboardMarkup,
 )
 from dotenv import load_dotenv
+from filmsin_api import cors_middleware, setup_api_routes
 
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
@@ -88,6 +89,22 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_movies_views ON movies(views DESC);
             CREATE INDEX IF NOT EXISTS idx_users_active ON users(active);
         """)
+        # Safe additive migration: keep all existing movie records and bot workflows.
+        existing_columns = {
+            row["name"] for row in await (await self.conn.execute("PRAGMA table_info(movies)")).fetchall()
+        }
+        migrations = {
+            "description": "ALTER TABLE movies ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+            "genre": "ALTER TABLE movies ADD COLUMN genre TEXT NOT NULL DEFAULT 'Boshqa'",
+            "year": "ALTER TABLE movies ADD COLUMN year INTEGER",
+            "duration": "ALTER TABLE movies ADD COLUMN duration TEXT NOT NULL DEFAULT ''",
+            "poster_url": "ALTER TABLE movies ADD COLUMN poster_url TEXT NOT NULL DEFAULT ''",
+            "is_featured": "ALTER TABLE movies ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0",
+        }
+        for column, statement in migrations.items():
+            if column not in existing_columns:
+                await self.conn.execute(statement)
+        await self.conn.execute("CREATE INDEX IF NOT EXISTS idx_movies_genre ON movies(genre)")
         await self.conn.commit()
 
     async def run(self, sql: str, *args) -> int:
@@ -565,10 +582,11 @@ async def health(request: web.Request) -> web.Response:
         return web.json_response({"status": "error"}, status=503)
 
 
-async def start_health_server() -> web.AppRunner:
-    app = web.Application()
+async def start_health_server(bot: Bot) -> web.AppRunner:
+    app = web.Application(middlewares=[cors_middleware])
     app.router.add_get("/", health)
     app.router.add_get("/health", health)
+    setup_api_routes(app, db, bot)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, host="0.0.0.0", port=PORT)
@@ -591,7 +609,7 @@ async def main():
     runner = None
     try:
         await bot.delete_webhook(drop_pending_updates=False)
-        runner = await start_health_server()
+        runner = await start_health_server(bot)
         logging.info("Kino bot polling started")
         await dispatcher.start_polling(
             bot,
