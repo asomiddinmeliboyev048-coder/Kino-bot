@@ -41,7 +41,7 @@ try:
 except ValueError as exc:
     raise RuntimeError("STORAGE_CHANNEL_ID must be a Telegram channel ID") from exc
 if not STORAGE_CHANNEL_ID:
-    raise RuntimeError("STORAGE_CHANNEL_ID is required: add the bot as admin to your private storage channel")
+    raise RuntimeError("STORAGE_CHANNEL_ID is required: set the private storage channel or supergroup chat ID")
 
 DB_PATH = os.getenv("DB_PATH", "data/kino.db")
 Path(DB_PATH).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
@@ -381,7 +381,7 @@ async def receive_movie_file(message: Message, state: FSMContext, bot: Bot):
     except TelegramAPIError:
         logging.exception("Kinoni yopiq saqlash kanaliga nusxalab bo'lmadi")
         await message.answer(
-            "❌ Saqlash kanaliga yuborib bo'lmadi. "
+            "❌ Saqlash chatiga yuborib bo'lmadi. "
             "Bot kanalga admin qilinganini va STORAGE_CHANNEL_ID to'g'riligini tekshiring."
         )
         return
@@ -390,7 +390,7 @@ async def receive_movie_file(message: Message, state: FSMContext, bot: Bot):
     await state.update_data(file_id=media.file_id, kind=kind)
     await state.set_state(AddMovie.code)
     await message.answer(
-        f"☁️ Yopiq saqlash kanaliga nusxalandi.\n"
+        f"☁️ Yopiq saqlash chatiga nusxalandi.\n"
         f"🔢 Kino kodini yuboring. Tavsiya: <code>{next_code}</code>"
     )
 
