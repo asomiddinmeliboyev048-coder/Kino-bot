@@ -14,8 +14,8 @@ services:
         sync: false
       - key: STORAGE_CHANNEL_ID
         sync: false
-      - key: DB_PATH
-        value: data/kino.db
+      - key: DATABASE_URL
+        sync: false
       - key: ADMIN_API_KEY
         sync: false
       - key: FRONTEND_ORIGINS
