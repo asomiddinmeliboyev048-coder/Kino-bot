@@ -1,0 +1,350 @@
+(() => {
+  "use strict";
+
+  const config = window.FILMSIN_CONFIG || {};
+  const API_BASE = String(config.apiBase || "").replace(/\/$/, "");
+  const BOT_USERNAME = String(config.botUsername || "");
+  const PAGE_SIZE = 30;
+
+  const state = {
+    movies: [],
+    genres: [],
+    genre: "",
+    search: "",
+    savedOnly: false,
+    saved: readSaved(),
+    offset: 0,
+    total: 0,
+    hasMore: false,
+    selected: null,
+    loading: false
+  };
+
+  const $ = (selector) => document.querySelector(selector);
+  const grid = $("#movieGrid");
+  const toast = $("#toast");
+
+  function readSaved() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem("filmsin:saved") || "[]");
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveSaved() {
+    localStorage.setItem("filmsin:saved", JSON.stringify(state.saved));
+  }
+
+  function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[char]);
+  }
+
+  function showToast(message) {
+    toast.textContent = message;
+    toast.classList.add("show");
+    clearTimeout(showToast.timer);
+    showToast.timer = setTimeout(() => toast.classList.remove("show"), 2600);
+  }
+
+  function apiUrl(path) {
+    return (API_BASE || window.location.origin) + path;
+  }
+
+  async function api(path) {
+    const response = await fetch(apiUrl(path), {
+      headers: { "Accept": "application/json" }
+    });
+    if (!response.ok) {
+      const message = await response.text().catch(() => "");
+      throw new Error(message || "Serverdan javob olishda xatolik");
+    }
+    return response.json();
+  }
+
+  function queryString() {
+    const params = new URLSearchParams();
+    params.set("limit", String(PAGE_SIZE));
+    params.set("offset", String(state.offset));
+    if (state.search) params.set("search", state.search);
+    if (state.genre) params.set("genre", state.genre);
+    return params.toString();
+  }
+
+  async function loadMovies({ reset = true } = {}) {
+    if (state.loading) return;
+    if (reset) {
+      state.offset = 0;
+      state.movies = [];
+    }
+    state.loading = true;
+    $("#loadMore").hidden = true;
+    if (!state.movies.length) {
+      grid.innerHTML = '<div class="loading-state"><span class="loader"></span><p>Kinolar yuklanmoqda...</p></div>';
+    }
+
+    try {
+      const result = await api("/api/movies?" + queryString());
+      const incoming = Array.isArray(result.items) ? result.items : [];
+      state.movies = reset ? incoming : [...state.movies, ...incoming];
+      state.total = Number(result.pagination?.total || 0);
+      state.hasMore = Boolean(result.pagination?.has_more);
+      renderMovies();
+      $("#catalogCount").textContent = state.total + " ta film";
+      $("#loadMore").hidden = !state.hasMore || state.savedOnly;
+      updateHero();
+    } catch (error) {
+      console.error("FilmsIn catalog API:", error);
+      if (!state.movies.length) {
+        grid.innerHTML = '<div class="empty-state"><strong>Katalogga ulanib bo‘lmadi</strong><span>API manzilini web/config.js faylida tekshiring va bot serverini ishga tushiring.</span></div>';
+      }
+      $("#catalogCount").textContent = "Server bilan aloqa yo‘q";
+    } finally {
+      state.loading = false;
+    }
+  }
+
+  async function loadGenres() {
+    try {
+      const result = await api("/api/genres");
+      state.genres = Array.isArray(result.items) ? result.items : [];
+      renderGenres();
+    } catch (error) {
+      console.warn("FilmsIn genres:", error);
+    }
+  }
+
+  function renderGenres() {
+    const container = $("#genreChips");
+    const items = [{ name: "Barchasi", value: "" }, ...state.genres.map(item => ({
+      name: item.name, value: item.name
+    }))];
+    container.innerHTML = items.map(item => {
+      const active = state.genre === item.value;
+      return '<button class="chip' + (active ? ' active' : '') +
+        '" data-genre="' + escapeHTML(item.value) + '">' +
+        escapeHTML(item.name) + '</button>';
+    }).join("");
+  }
+
+  function renderMovies() {
+    let list = state.movies;
+    if (state.savedOnly) {
+      list = list.filter(movie => state.saved.includes(String(movie.code)));
+    }
+
+    if (!list.length) {
+      grid.innerHTML = state.savedOnly
+        ? '<div class="empty-state"><strong>Saqlangan kinolar yo‘q</strong><span>Yoqtirgan filmingizdagi ♡ tugmasini bosing.</span></div>'
+        : '<div class="empty-state"><strong>Film topilmadi</strong><span>Boshqa nom yoki janr orqali qidirib ko‘ring.</span></div>';
+      return;
+    }
+
+    grid.innerHTML = list.map((movie, index) => {
+      const code = String(movie.code);
+      const saved = state.saved.includes(code);
+      const image = movie.poster_url
+        ? '<img src="' + escapeHTML(movie.poster_url) + '" alt="' + escapeHTML(movie.title) + '" loading="lazy" onerror="this.style.display=\'none\'">'
+        : "";
+      return '<article class="movie-card" data-code="' + escapeHTML(code) + '" style="animation-delay:' + Math.min(index * 35, 280) + 'ms">' +
+        '<div class="poster-wrap">' + image +
+        '<span class="poster-code">#' + escapeHTML(code.padStart(3, "0")) + '</span>' +
+        '<button class="poster-save' + (saved ? ' saved' : '') + '" data-save="' + escapeHTML(code) + '" aria-label="Saqlash">' + (saved ? "♥" : "♡") + '</button>' +
+        '</div><div class="movie-info"><div class="movie-title">' + escapeHTML(movie.title) +
+        '</div><div class="movie-sub"><span>' + escapeHTML(movie.year || movie.genre || "FilmsIn") +
+        (movie.genre ? " · " + escapeHTML(movie.genre) : "") + '</span><span>' + Number(movie.views || 0) + ' ko‘rish</span></div></div></article>';
+    }).join("");
+  }
+
+  function updateHero() {
+    const featured = state.movies.find(movie => movie.is_featured) || state.movies[0];
+    if (!featured) return;
+    $("#heroTitle").innerHTML = escapeHTML(featured.title) + '<br><em>FilmsIn tanlovi.</em>';
+    $("#heroDescription").textContent = featured.description || "Ushbu filmni FilmsIn katalogidan toping va Telegram bot orqali tomosha qilishni boshlang.";
+    $("#heroMeta").innerHTML = '<span>★ FILMSIN TAVSIYASI</span><span>•</span><span>' +
+      escapeHTML(featured.year || "KINO") + '</span><span>•</span><span>' +
+      escapeHTML(featured.genre || "KATALOG") + '</span>';
+    if (featured.poster_url) {
+      $("#heroBackdrop").style.backgroundImage = 'url("' + featured.poster_url.replace(/["\\]/g, "") + '")';
+    }
+    $("#heroInfo").onclick = () => openMovie(featured.code);
+  }
+
+  async function openMovie(code) {
+    try {
+      const result = await api("/api/movies/" + encodeURIComponent(String(code).padStart(3, "0")));
+      showMovie(result.movie);
+    } catch {
+      const movie = state.movies.find(item => String(item.code) === String(code));
+      if (movie) showMovie(movie);
+      else showToast("Film ma’lumotini yuklab bo‘lmadi.");
+    }
+  }
+
+  function showMovie(movie) {
+    if (!movie) return;
+    state.selected = movie;
+    $("#detailCover").style.backgroundImage = movie.poster_url ? 'url("' + movie.poster_url.replace(/["\\]/g, "") + '")' : "linear-gradient(135deg,#272b33,#111318)";
+    $("#detailTitle").textContent = movie.title;
+    $("#detailCode").textContent = "#" + String(movie.code).padStart(3, "0");
+    $("#detailMeta").innerHTML = [
+      movie.year || "",
+      movie.genre || "",
+      movie.duration || "",
+      movie.views ? movie.views + " ko‘rish" : ""
+    ].filter(Boolean).map((item, i) =>
+      '<span' + (i === 0 ? ' class="gold"' : '') + '>' + escapeHTML(item) + '</span>'
+    ).join("");
+    $("#detailDescription").textContent = movie.description || "Ushbu film haqida tavsif hozircha kiritilmagan.";
+    const botUrl = movie.telegram_url || (BOT_USERNAME
+      ? "https://t.me/" + BOT_USERNAME + "?start=" + movie.code
+      : "");
+    const watch = $("#watchTelegram");
+    watch.href = botUrl || "https://t.me/";
+    watch.onclick = (event) => {
+      if (!botUrl || botUrl === "https://t.me/") {
+        event.preventDefault();
+        showToast("Bot havolasi API sozlamalarida topilmadi.");
+      }
+    };
+    updateSaveButton();
+    $("#movieModal").classList.add("open");
+    $("#movieModal").setAttribute("aria-hidden", "false");
+    document.body.style.overflow = "hidden";
+  }
+
+  function closeModal() {
+    $("#movieModal").classList.remove("open");
+    $("#movieModal").setAttribute("aria-hidden", "true");
+    document.body.style.overflow = "";
+  }
+
+  function updateSaveButton() {
+    if (!state.selected) return;
+    const saved = state.saved.includes(String(state.selected.code));
+    $("#saveMovie").textContent = saved ? "♥ Saqlangan" : "♡ Saqlash";
+  }
+
+  function toggleSaved(code) {
+    const value = String(code);
+    if (state.saved.includes(value)) {
+      state.saved = state.saved.filter(item => item !== value);
+      showToast("Saqlanganlardan olib tashlandi.");
+    } else {
+      state.saved.push(value);
+      showToast("Film saqlanganlarga qo‘shildi.");
+    }
+    saveSaved();
+    updateSaveButton();
+    renderMovies();
+  }
+
+  function setPage(page) {
+    state.savedOnly = page === "saved";
+    document.querySelectorAll("[data-page]").forEach(link => {
+      link.classList.toggle("active", link.dataset.page === page);
+    });
+    const names = { home: "Bosh sahifa", search: "Qidiruv", genres: "Janrlar", saved: "Saqlanganlar" };
+    $("#currentSection").textContent = names[page] || "Bosh sahifa";
+    if (page === "search") {
+      $("#searchSection").scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(() => $("#searchInput").focus(), 250);
+    } else if (page === "genres") {
+      $("#genresSection").scrollIntoView({ behavior: "smooth" });
+    } else if (page === "saved") {
+      $("#genresSection").scrollIntoView({ behavior: "smooth" });
+      renderMovies();
+    } else {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
+
+  function performSearch() {
+    state.search = $("#searchInput").value.trim();
+    const code = $("#codeInput").value.trim();
+    if (code) {
+      if (!/^\d{3}$/.test(code)) {
+        showToast("Kino kodi 3 xonali bo‘lishi kerak.");
+        return;
+      }
+      openMovie(code);
+      return;
+    }
+    state.savedOnly = false;
+    loadMovies({ reset: true });
+  }
+
+  document.addEventListener("click", event => {
+    const genre = event.target.closest("[data-genre]");
+    if (genre) {
+      state.genre = genre.dataset.genre;
+      state.savedOnly = false;
+      renderGenres();
+      loadMovies({ reset: true });
+      return;
+    }
+    const save = event.target.closest("[data-save]");
+    if (save) {
+      event.stopPropagation();
+      toggleSaved(save.dataset.save);
+      return;
+    }
+    const card = event.target.closest("[data-code]");
+    if (card) {
+      openMovie(card.dataset.code);
+      return;
+    }
+    const page = event.target.closest("[data-page]");
+    if (page) {
+      event.preventDefault();
+      setPage(page.dataset.page);
+      return;
+    }
+    if (event.target.closest("[data-close-modal]")) closeModal();
+  });
+
+  $("#searchButton").addEventListener("click", performSearch);
+  $("#searchInput").addEventListener("keydown", event => {
+    if (event.key === "Enter") performSearch();
+  });
+  $("#codeInput").addEventListener("keydown", event => {
+    if (event.key === "Enter") performSearch();
+  });
+  $("#codeInput").addEventListener("input", event => {
+    event.target.value = event.target.value.replace(/\D/g, "").slice(0, 3);
+  });
+  $("#focusSearch").addEventListener("click", () => setPage("search"));
+  $("#mobileProfile").addEventListener("click", () => showToast("Profil imkoniyati keyingi bosqichda qo‘shiladi."));
+  $("#profileButton").addEventListener("click", () => showToast("Profil imkoniyati keyingi bosqichda qo‘shiladi."));
+  $("#heroExplore").addEventListener("click", () => $("#genresSection").scrollIntoView({ behavior: "smooth" }));
+  $("#clearFilters").addEventListener("click", () => {
+    state.genre = "";
+    state.search = "";
+    state.savedOnly = false;
+    $("#searchInput").value = "";
+    $("#codeInput").value = "";
+    renderGenres();
+    loadMovies({ reset: true });
+  });
+  $("#loadMore").addEventListener("click", () => {
+    state.offset += PAGE_SIZE;
+    loadMovies({ reset: false });
+  });
+  $("#saveMovie").addEventListener("click", () => {
+    if (state.selected) toggleSaved(state.selected.code);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") closeModal();
+    if (event.key === "/" && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
+      event.preventDefault();
+      setPage("search");
+    }
+  });
+
+  if (BOT_USERNAME) $("#telegramLink").href = "https://t.me/" + BOT_USERNAME;
+  loadGenres();
+  loadMovies();
+})();
