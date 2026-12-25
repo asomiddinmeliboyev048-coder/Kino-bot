@@ -16,3 +16,9 @@ CREATE INDEX IF NOT EXISTS idx_movies_norm ON movies(norm);
 CREATE INDEX IF NOT EXISTS idx_movies_views ON movies(views DESC);
 CREATE INDEX IF NOT EXISTS idx_movies_genre ON movies(genre);
 CREATE INDEX IF NOT EXISTS idx_users_active ON users(active);
+
+-- Only the backend database connection may read/write these private tables.
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE movies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE channels ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE users, movies, channels FROM anon, authenticated;
