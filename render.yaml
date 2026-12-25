@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: kino-bot
+    runtime: python
+    plan: free
+    branch: main
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: DB_PATH
+        value: data/kino.db
+      - key: PYTHON_VERSION
+        value: 3.12.8
