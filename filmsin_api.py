@@ -18,6 +18,11 @@ PUBLIC_FIELDS = {
 }
 CODE_RE = re.compile(r"^[1-9][0-9]{2}$")
 
+def _normalize(value: str) -> str:
+    table = str.maketrans({"ʻ": "'", "ʼ": "'", "’": "'", "‘": "'"})
+    return value.casefold().translate(table)
+
+
 
 def _allowed_origins() -> set[str]:
     raw = os.getenv(
@@ -91,8 +96,8 @@ async def list_movies(request: web.Request) -> web.Response:
     clauses = []
     params = []
     if search:
-        clauses.append("(instr(lower(title), lower(?)) > 0 OR CAST(code AS TEXT) = ?)")
-        params.extend([search, search])
+        clauses.append("(instr(norm, ?) > 0 OR CAST(code AS TEXT) = ?)")
+        params.extend([_normalize(search), search])
     if genre and genre.lower() != "barchasi":
         clauses.append("lower(genre) = lower(?)")
         params.append(genre)
