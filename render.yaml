@@ -12,6 +12,8 @@ services:
         sync: false
       - key: ADMIN_IDS
         sync: false
+      - key: STORAGE_CHANNEL_ID
+        sync: false
       - key: DB_PATH
         value: data/kino.db
       - key: PYTHON_VERSION
