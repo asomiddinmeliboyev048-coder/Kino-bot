@@ -1,0 +1,233 @@
+"""Public catalog API for FilmsIn.uz.
+
+The API deliberately never returns Telegram file_id values or the bot token.
+Movie playback is initiated through the bot's deep link until a separate,
+size-aware streaming service is configured.
+"""
+import hmac
+import logging
+import os
+import re
+
+from aiohttp import web
+
+
+PUBLIC_FIELDS = {
+    "title", "description", "genre", "year", "duration", "poster_url",
+    "is_featured",
+}
+CODE_RE = re.compile(r"^[1-9][0-9]{2}$")
+
+
+def _allowed_origins() -> set[str]:
+    raw = os.getenv(
+        "FRONTEND_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5500",
+    )
+    return {item.strip().rstrip("/") for item in raw.split(",") if item.strip()}
+
+
+@web.middleware
+async def cors_middleware(request: web.Request, handler):
+    origin = request.headers.get("Origin", "").rstrip("/")
+    allowed = _allowed_origins()
+
+    if request.method == "OPTIONS":
+        response = web.Response(status=204)
+    else:
+        response = await handler(request)
+
+    if origin and (origin in allowed or "*" in allowed):
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+        response.headers["Access-Control-Allow-Methods"] = "GET, PATCH, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        response.headers["Access-Control-Max-Age"] = "600"
+    return response
+
+
+def _movie_json(row, bot_username: str) -> dict:
+    code = int(row["code"])
+    return {
+        "code": f"{code:03d}",
+        "title": row["title"],
+        "kind": row["kind"],
+        "views": int(row["views"] or 0),
+        "description": row["description"] or "",
+        "genre": row["genre"] or "Boshqa",
+        "year": row["year"],
+        "duration": row["duration"] or "",
+        "poster_url": row["poster_url"] or "",
+        "is_featured": bool(row["is_featured"]),
+        "telegram_url": f"https://t.me/{bot_username}?start={code}" if bot_username else "",
+    }
+
+
+async def _bot_username(request: web.Request) -> str:
+    cached = request.app.get("bot_username")
+    if cached:
+        return cached
+    try:
+        me = await request.app["bot"].get_me()
+        request.app["bot_username"] = me.username or ""
+        return request.app["bot_username"]
+    except Exception:
+        logging.exception("Could not resolve Telegram bot username")
+        return ""
+
+
+async def list_movies(request: web.Request) -> web.Response:
+    db = request.app["database"]
+    search = request.query.get("search", "").strip()[:100]
+    genre = request.query.get("genre", "").strip()[:60]
+    featured = request.query.get("featured", "").lower() in {"1", "true", "yes"}
+
+    try:
+        limit = min(max(int(request.query.get("limit", "30")), 1), 100)
+        offset = max(int(request.query.get("offset", "0")), 0)
+    except ValueError:
+        raise web.HTTPBadRequest(text="limit va offset butun son bo'lishi kerak")
+
+    clauses = []
+    params = []
+    if search:
+        clauses.append("(instr(lower(title), lower(?)) > 0 OR CAST(code AS TEXT) = ?)")
+        params.extend([search, search])
+    if genre and genre.lower() != "barchasi":
+        clauses.append("lower(genre) = lower(?)")
+        params.append(genre)
+    if featured:
+        clauses.append("is_featured = 1")
+
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    total_row = await db.one("SELECT COUNT(*) AS total FROM movies" + where, *params)
+    rows = await db.all(
+        "SELECT code, title, kind, views, description, genre, year, duration, "
+        "poster_url, is_featured FROM movies" + where +
+        " ORDER BY is_featured DESC, views DESC, code DESC LIMIT ? OFFSET ?",
+        *params, limit, offset,
+    )
+    username = await _bot_username(request)
+    return web.json_response({
+        "items": [_movie_json(row, username) for row in rows],
+        "pagination": {
+            "total": int(total_row["total"]),
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(rows) < int(total_row["total"]),
+        },
+    })
+
+
+async def get_movie(request: web.Request) -> web.Response:
+    raw_code = request.match_info["code"]
+    if not CODE_RE.fullmatch(raw_code):
+        raise web.HTTPBadRequest(text="Kino kodi 3 xonali bo'lishi kerak")
+
+    row = await request.app["database"].one(
+        "SELECT code, title, kind, views, description, genre, year, duration, "
+        "poster_url, is_featured FROM movies WHERE code=?",
+        int(raw_code),
+    )
+    if not row:
+        raise web.HTTPNotFound(text="Kino topilmadi")
+
+    username = await _bot_username(request)
+    return web.json_response({"movie": _movie_json(row, username)})
+
+
+async def list_genres(request: web.Request) -> web.Response:
+    rows = await request.app["database"].all(
+        "SELECT COALESCE(NULLIF(genre, ''), 'Boshqa') AS genre, COUNT(*) AS count "
+        "FROM movies GROUP BY genre ORDER BY count DESC, genre ASC"
+    )
+    return web.json_response({
+        "items": [{"name": row["genre"], "count": int(row["count"])} for row in rows]
+    })
+
+
+def _authorized(request: web.Request) -> bool:
+    expected = os.getenv("ADMIN_API_KEY", "").strip()
+    supplied = request.headers.get("Authorization", "")
+    if not expected:
+        return False
+    return hmac.compare_digest(supplied, f"Bearer {expected}")
+
+
+async def update_movie_metadata(request: web.Request) -> web.Response:
+    if not _authorized(request):
+        raise web.HTTPUnauthorized(text="Admin API kaliti noto'g'ri yoki sozlanmagan")
+
+    raw_code = request.match_info["code"]
+    if not CODE_RE.fullmatch(raw_code):
+        raise web.HTTPBadRequest(text="Kino kodi noto'g'ri")
+
+    try:
+        payload = await request.json()
+    except Exception:
+        raise web.HTTPBadRequest(text="JSON yuborilishi kerak")
+
+    if not isinstance(payload, dict):
+        raise web.HTTPBadRequest(text="JSON obyekt bo'lishi kerak")
+
+    updates = {key: value for key, value in payload.items() if key in PUBLIC_FIELDS}
+    if not updates:
+        raise web.HTTPBadRequest(text="Yangilash uchun ruxsat etilgan maydon topilmadi")
+
+    for key in ("title", "description", "genre", "duration", "poster_url"):
+        if key in updates and not isinstance(updates[key], str):
+            raise web.HTTPBadRequest(text=f"{key} matn bo'lishi kerak")
+
+    if "title" in updates:
+        updates["title"] = updates["title"].strip()[:200]
+        if not updates["title"]:
+            raise web.HTTPBadRequest(text="Kino nomi bo'sh bo'lmasligi kerak")
+    if "description" in updates:
+        updates["description"] = updates["description"].strip()[:3000]
+    if "genre" in updates:
+        updates["genre"] = updates["genre"].strip()[:60] or "Boshqa"
+    if "duration" in updates:
+        updates["duration"] = updates["duration"].strip()[:40]
+    if "poster_url" in updates:
+        updates["poster_url"] = updates["poster_url"].strip()[:1000]
+        if updates["poster_url"] and not updates["poster_url"].startswith(("https://", "http://")):
+            raise web.HTTPBadRequest(text="poster_url http:// yoki https:// bilan boshlanishi kerak")
+    if "year" in updates:
+        value = updates["year"]
+        if value in ("", None):
+            updates["year"] = None
+        elif not isinstance(value, int) or value < 1888 or value > 2200:
+            raise web.HTTPBadRequest(text="Yil 1888–2200 oralig'ida bo'lishi kerak")
+    if "is_featured" in updates:
+        if not isinstance(updates["is_featured"], bool):
+            raise web.HTTPBadRequest(text="is_featured true yoki false bo'lishi kerak")
+        updates["is_featured"] = int(updates["is_featured"])
+
+    db = request.app["database"]
+    existing = await db.one("SELECT code FROM movies WHERE code=?", int(raw_code))
+    if not existing:
+        raise web.HTTPNotFound(text="Kino topilmadi")
+
+    columns = list(updates)
+    assignments = ", ".join(f"{column}=?" for column in columns)
+    values = [updates[column] for column in columns]
+    await db.run(
+        f"UPDATE movies SET {assignments} WHERE code=?",
+        *values, int(raw_code),
+    )
+    return web.json_response({"status": "ok", "code": raw_code, "updated": columns})
+
+
+def setup_api_routes(app: web.Application, database, bot) -> None:
+    app["database"] = database
+    app["bot"] = bot
+    app.router.add_get("/api/health", api_health)
+    app.router.add_get("/api/movies", list_movies)
+    app.router.add_get("/api/movies/{code}", get_movie)
+    app.router.add_get("/api/genres", list_genres)
+    app.router.add_patch("/api/admin/movies/{code}", update_movie_metadata)
+
+
+async def api_health(request: web.Request) -> web.Response:
+    await request.app["database"].one("SELECT 1")
+    return web.json_response({"status": "ok", "service": "filmsin-catalog-api"})
