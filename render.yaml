@@ -16,5 +16,9 @@ services:
         sync: false
       - key: DB_PATH
         value: data/kino.db
+      - key: ADMIN_API_KEY
+        sync: false
+      - key: FRONTEND_ORIGINS
+        sync: false
       - key: PYTHON_VERSION
         value: 3.12.8

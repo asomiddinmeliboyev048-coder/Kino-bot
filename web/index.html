@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090a0d">
+  <meta name="description" content="FilmsIn.uz — sevimli filmlaringizni toping va tomosha qilishni boshlang.">
+  <title>FilmsIn.uz — Kino olami</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Asosiy navigatsiya">
+      <a class="brand" href="#home"><span class="brand-mark">F</span><span>FilmsIn<span class="brand-dot">.uz</span></span></a>
+      <div class="side-label">MENYU</div>
+      <nav class="side-nav">
+        <a class="nav-link active" href="#home" data-page="home"><span class="nav-icon">⌂</span>Bosh sahifa</a>
+        <a class="nav-link" href="#search" data-page="search"><span class="nav-icon">⌕</span>Qidiruv</a>
+        <a class="nav-link" href="#genres" data-page="genres"><span class="nav-icon">▦</span>Janrlar</a>
+        <a class="nav-link" href="#saved" data-page="saved"><span class="nav-icon">♡</span>Saqlanganlar</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sidebar-promo">
+          <span class="promo-kicker">FILMSIN EXPERIENCE</span>
+          <strong>Kino kayfiyati shu yerdan boshlanadi.</strong>
+          <span class="promo-note">Har kuni yangi taassurotlar.</span>
+        </div>
+        <div class="side-footer">© 2026 FilmsIn.uz</div>
+      </div>
+    </aside>
+
+    <main class="main-area" id="home">
+      <header class="topbar">
+        <div class="mobile-brand"><span class="brand-mark">F</span><strong>FilmsIn<span class="brand-dot">.uz</span></strong></div>
+        <div class="breadcrumb"><span>FilmsIn</span><i>/</i><strong id="currentSection">Bosh sahifa</strong></div>
+        <div class="top-actions">
+          <button class="top-search" id="focusSearch" aria-label="Qidiruv"><span>⌕</span><span>Film yoki kod qidiring...</span><kbd>/</kbd></button>
+          <button class="avatar" id="profileButton" aria-label="Profil">F</button>
+        </div>
+      </header>
+
+      <section class="hero" id="hero">
+        <div class="hero-backdrop" id="heroBackdrop"></div>
+        <div class="hero-shade"></div>
+        <div class="hero-content">
+          <div class="eyebrow"><span class="eyebrow-line"></span>FILMSIN TANLOVI</div>
+          <div class="hero-pill"><span class="live-dot"></span> SIZ UCHUN TAVSIYA</div>
+          <h1 id="heroTitle">Kino olamiga<br><em>xush kelibsiz.</em></h1>
+          <p id="heroDescription">Sevimli filmlaringiz, unutilmas hikoyalar va yangi taassurotlar — barchasi bir joyda.</p>
+          <div class="hero-meta" id="heroMeta"><span>FILMSIN ORIGINAL</span><span>•</span><span>YANGI TAASSUROTLAR</span></div>
+          <div class="hero-actions">
+            <button class="btn btn-gold" id="heroExplore">▶ <span>Kinolarni ko‘rish</span></button>
+            <button class="btn btn-glass" id="heroInfo">ⓘ <span>Batafsil</span></button>
+          </div>
+        </div>
+        <div class="hero-index"><span>01</span><i></i><span>FILMSIN</span></div>
+      </section>
+
+      <section class="search-section" id="searchSection">
+        <div class="search-heading"><div><span class="section-overline">KUTUBXONA</span><h2>O‘z filmingizni <em>toping.</em></h2></div><span class="catalog-count" id="catalogCount">Katalog yuklanmoqda...</span></div>
+        <div class="search-panel">
+          <label class="search-field"><span class="search-symbol">⌕</span><input id="searchInput" type="search" placeholder="Film nomini kiriting..." autocomplete="off"><kbd>ENTER</kbd></label>
+          <span class="search-divider"></span>
+          <label class="code-field"><span class="code-symbol">#</span><input id="codeInput" type="text" inputmode="numeric" maxlength="3" placeholder="Kino kodi"></label>
+          <button class="search-submit" id="searchButton">Qidirish <span>↗</span></button>
+        </div>
+      </section>
+
+      <section class="catalog-section" id="genresSection">
+        <div class="section-heading">
+          <div><span class="section-overline">TANLOV SIZNIKI</span><h2>Kinolar <em>kolleksiyasi</em></h2></div>
+          <button class="text-action" id="clearFilters">Barchasini ko‘rish <span>↗</span></button>
+        </div>
+        <div class="genre-chips" id="genreChips"><button class="chip active" data-genre="">Barchasi</button></div>
+        <div class="movie-grid" id="movieGrid"><div class="loading-state"><span class="loader"></span><p>Kinolar yuklanmoqda...</p></div></div>
+        <div class="load-more-wrap"><button class="btn btn-outline" id="loadMore" hidden>Yana kinolarni ko‘rish <span>↓</span></button></div>
+      </section>
+
+      <section class="telegram-banner">
+        <div class="telegram-symbol">➤</div>
+        <div class="telegram-copy"><span class="section-overline">FILMSIN TELEGRAM</span><h3>Filmni bot orqali ham <em>oling.</em></h3><p>Kino kodini botga yuboring va filmni Telegram orqali qabul qiling.</p></div>
+        <a class="btn btn-gold" id="telegramLink" href="https://t.me/" target="_blank" rel="noopener">Telegram botga o‘tish ↗</a>
+      </section>
+
+      <footer class="footer"><a class="brand footer-brand" href="#home"><span class="brand-mark">F</span><span>FilmsIn<span class="brand-dot">.uz</span></span></a><span>Kino olamiga xush kelibsiz.</span><span>© 2026 FilmsIn.uz</span></footer>
+    </main>
+  </div>
+
+  <nav class="mobile-nav" aria-label="Mobil navigatsiya">
+    <a class="mobile-nav-link active" href="#home" data-page="home"><span>⌂</span><small>Bosh sahifa</small></a>
+    <a class="mobile-nav-link" href="#searchSection" data-page="search"><span>⌕</span><small>Qidiruv</small></a>
+    <a class="mobile-nav-link" href="#genresSection" data-page="genres"><span>▦</span><small>Janrlar</small></a>
+    <a class="mobile-nav-link" href="#saved" data-page="saved"><span>♡</span><small>Saqlangan</small></a>
+    <button class="mobile-nav-link" id="mobileProfile"><span>◉</span><small>Profil</small></button>
+  </nav>
+
+  <div class="modal" id="movieModal" aria-hidden="true">
+    <div class="modal-backdrop" data-close-modal></div>
+    <article class="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+      <button class="modal-close" data-close-modal aria-label="Yopish">×</button>
+      <div class="detail-cover" id="detailCover"><div class="detail-cover-shade"></div><span class="detail-code" id="detailCode">#000</span></div>
+      <div class="detail-content"><span class="section-overline">FILMSIN KINO KARTASI</span><h2 id="detailTitle">Film nomi</h2><div class="detail-meta" id="detailMeta"></div><p id="detailDescription"></p><div class="detail-actions"><a class="btn btn-gold" id="watchTelegram" href="#" target="_blank" rel="noopener">▶ Telegram orqali ko‘rish</a><button class="btn btn-outline" id="saveMovie">♡ Saqlash</button></div></div>
+    </article>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="./config.js"></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>

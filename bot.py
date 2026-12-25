@@ -20,6 +20,7 @@ from aiogram.types import (
     KeyboardButton, Message, ReplyKeyboardMarkup,
 )
 from dotenv import load_dotenv
+from filmsin_api import cors_middleware, setup_api_routes
 
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
@@ -40,7 +41,7 @@ try:
 except ValueError as exc:
     raise RuntimeError("STORAGE_CHANNEL_ID must be a Telegram channel ID") from exc
 if not STORAGE_CHANNEL_ID:
-    raise RuntimeError("STORAGE_CHANNEL_ID is required: add the bot as admin to your private storage channel")
+    raise RuntimeError("STORAGE_CHANNEL_ID is required: set the private storage channel or supergroup chat ID")
 
 DB_PATH = os.getenv("DB_PATH", "data/kino.db")
 Path(DB_PATH).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
@@ -88,6 +89,22 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_movies_views ON movies(views DESC);
             CREATE INDEX IF NOT EXISTS idx_users_active ON users(active);
         """)
+        # Safe additive migration: keep all existing movie records and bot workflows.
+        existing_columns = {
+            row["name"] for row in await (await self.conn.execute("PRAGMA table_info(movies)")).fetchall()
+        }
+        migrations = {
+            "description": "ALTER TABLE movies ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+            "genre": "ALTER TABLE movies ADD COLUMN genre TEXT NOT NULL DEFAULT 'Boshqa'",
+            "year": "ALTER TABLE movies ADD COLUMN year INTEGER",
+            "duration": "ALTER TABLE movies ADD COLUMN duration TEXT NOT NULL DEFAULT ''",
+            "poster_url": "ALTER TABLE movies ADD COLUMN poster_url TEXT NOT NULL DEFAULT ''",
+            "is_featured": "ALTER TABLE movies ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0",
+        }
+        for column, statement in migrations.items():
+            if column not in existing_columns:
+                await self.conn.execute(statement)
+        await self.conn.execute("CREATE INDEX IF NOT EXISTS idx_movies_genre ON movies(genre)")
         await self.conn.commit()
 
     async def run(self, sql: str, *args) -> int:
@@ -221,6 +238,11 @@ class AddMovie(StatesGroup):
     video = State()
     code = State()
     title = State()
+    genre = State()
+    description = State()
+    year = State()
+    duration = State()
+    poster = State()
 
 
 class DeleteMovie(StatesGroup):
@@ -359,7 +381,7 @@ async def receive_movie_file(message: Message, state: FSMContext, bot: Bot):
     except TelegramAPIError:
         logging.exception("Kinoni yopiq saqlash kanaliga nusxalab bo'lmadi")
         await message.answer(
-            "❌ Saqlash kanaliga yuborib bo'lmadi. "
+            "❌ Saqlash chatiga yuborib bo'lmadi. "
             "Bot kanalga admin qilinganini va STORAGE_CHANNEL_ID to'g'riligini tekshiring."
         )
         return
@@ -368,7 +390,7 @@ async def receive_movie_file(message: Message, state: FSMContext, bot: Bot):
     await state.update_data(file_id=media.file_id, kind=kind)
     await state.set_state(AddMovie.code)
     await message.answer(
-        f"☁️ Yopiq saqlash kanaliga nusxalandi.\n"
+        f"☁️ Yopiq saqlash chatiga nusxalandi.\n"
         f"🔢 Kino kodini yuboring. Tavsiya: <code>{next_code}</code>"
     )
 
@@ -393,20 +415,108 @@ async def receive_movie_code(message: Message, state: FSMContext):
 
 
 @admin.message(AddMovie.title, F.text)
-async def receive_movie_title(message: Message, state: FSMContext, bot: Bot):
+async def receive_movie_title(message: Message, state: FSMContext):
     title = message.text.strip()[:200]
     if not title:
         await message.answer("Kino nomi bo'sh bo'lmasligi kerak.")
         return
+    await state.update_data(title=title)
+    await state.set_state(AddMovie.genre)
+    await message.answer("🎭 Kino janrini yozing (masalan: Jangari, Drama, Fantastika). O'tkazish: /skip")
 
+
+@admin.message(AddMovie.genre, Command("skip"))
+async def skip_movie_genre(message: Message, state: FSMContext):
+    await state.update_data(genre="Boshqa")
+    await state.set_state(AddMovie.description)
+    await message.answer("📝 Kino haqida qisqacha tavsif yozing. O'tkazish: /skip")
+
+
+@admin.message(AddMovie.genre, F.text)
+async def receive_movie_genre(message: Message, state: FSMContext):
+    await state.update_data(genre=message.text.strip()[:60] or "Boshqa")
+    await state.set_state(AddMovie.description)
+    await message.answer("📝 Kino haqida qisqacha tavsif yozing. O'tkazish: /skip")
+
+
+@admin.message(AddMovie.description, Command("skip"))
+async def skip_movie_description(message: Message, state: FSMContext):
+    await state.update_data(description="")
+    await state.set_state(AddMovie.year)
+    await message.answer("📅 Film chiqqan yilini yozing (masalan: 2024). O'tkazish: /skip")
+
+
+@admin.message(AddMovie.description, F.text)
+async def receive_movie_description(message: Message, state: FSMContext):
+    await state.update_data(description=message.text.strip()[:1500])
+    await state.set_state(AddMovie.year)
+    await message.answer("📅 Film chiqqan yilini yozing (masalan: 2024). O'tkazish: /skip")
+
+
+@admin.message(AddMovie.year, Command("skip"))
+async def skip_movie_year(message: Message, state: FSMContext):
+    await state.update_data(year=None)
+    await state.set_state(AddMovie.duration)
+    await message.answer("⏱ Davomiyligini yozing (masalan: 2 soat 15 daqiqa). O'tkazish: /skip")
+
+
+@admin.message(AddMovie.year, F.text)
+async def receive_movie_year(message: Message, state: FSMContext):
+    raw = message.text.strip()
+    if not raw.isdigit() or not 1888 <= int(raw) <= 2200:
+        await message.answer("Yilni 1888–2200 oralig'ida raqam bilan kiriting yoki /skip yozing.")
+        return
+    await state.update_data(year=int(raw))
+    await state.set_state(AddMovie.duration)
+    await message.answer("⏱ Davomiyligini yozing (masalan: 2 soat 15 daqiqa). O'tkazish: /skip")
+
+
+@admin.message(AddMovie.duration, Command("skip"))
+async def skip_movie_duration(message: Message, state: FSMContext):
+    await state.update_data(duration="")
+    await state.set_state(AddMovie.poster)
+    await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
+
+
+@admin.message(AddMovie.duration, F.text)
+async def receive_movie_duration(message: Message, state: FSMContext):
+    await state.update_data(duration=message.text.strip()[:40])
+    await state.set_state(AddMovie.poster)
+    await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
+
+
+async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = ""):
     data = await state.get_data()
     await db.run(
-        "INSERT INTO movies(code, file_id, kind, title, norm) VALUES(?, ?, ?, ?, ?)",
-        data["code"], data["file_id"], data["kind"], title, normalize(title),
+        "INSERT INTO movies(code, file_id, kind, title, norm, description, genre, year, duration, poster_url) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        data["code"], data["file_id"], data["kind"], data["title"], normalize(data["title"]),
+        data.get("description", ""), data.get("genre", "Boshqa"), data.get("year"),
+        data.get("duration", ""), poster_url,
     )
     await state.clear()
     username = (await bot.me()).username
-    await message.answer(f"✅ Saqlandi!\nHavola: https://t.me/{username}?start={data['code']}")
+    await message.answer(
+        f"✅ <b>Kino katalogga qo'shildi!</b>\n"
+        f"🎬 {html.escape(data['title'])}\n"
+        f"🔢 Kod: <code>{data['code']}</code>\n"
+        f"🎭 Janr: {html.escape(data.get('genre', 'Boshqa'))}\n"
+        f"Havola: https://t.me/{username}?start={data['code']}"
+    )
+
+
+@admin.message(AddMovie.poster, Command("skip"))
+async def skip_movie_poster(message: Message, state: FSMContext, bot: Bot):
+    await finish_movie_creation(message, state, bot)
+
+
+@admin.message(AddMovie.poster, F.text)
+async def receive_movie_poster(message: Message, state: FSMContext, bot: Bot):
+    url = message.text.strip()
+    if not url.startswith(("https://", "http://")):
+        await message.answer("Poster uchun to'liq http:// yoki https:// URL yuboring yoki /skip yozing.")
+        return
+    await finish_movie_creation(message, state, bot, url[:1000])
 
 
 @admin.message(DeleteMovie.code, F.text)
@@ -565,10 +675,11 @@ async def health(request: web.Request) -> web.Response:
         return web.json_response({"status": "error"}, status=503)
 
 
-async def start_health_server() -> web.AppRunner:
-    app = web.Application()
+async def start_health_server(bot: Bot) -> web.AppRunner:
+    app = web.Application(middlewares=[cors_middleware])
     app.router.add_get("/", health)
     app.router.add_get("/health", health)
+    setup_api_routes(app, db, bot)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, host="0.0.0.0", port=PORT)
@@ -591,7 +702,7 @@ async def main():
     runner = None
     try:
         await bot.delete_webhook(drop_pending_updates=False)
-        runner = await start_health_server()
+        runner = await start_health_server(bot)
         logging.info("Kino bot polling started")
         await dispatcher.start_polling(
             bot,
