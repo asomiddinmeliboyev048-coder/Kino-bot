@@ -20,11 +20,14 @@ Repository'ni Render'ga ulang. `render.yaml` Blueprint sifatida ishlatilishi mum
 Environment variables:
 - `BOT_TOKEN` — @BotFather bergan token
 - `ADMIN_IDS` — admin Telegram ID'lari, vergul bilan ajratiladi (masalan: `123456789,987654321`)
+- `STORAGE_CHANNEL_ID` — bot admin qilingan yopiq saqlash kanalining ID raqami (masalan: `-1001234567890`)
 - `DB_PATH` — SQLite fayli manzili (default: `data/kino.db`)
 
 Start command: `python bot.py`
 
 Health check path: `/health`
+
+Kinolar admin tomonidan yuborilganda bot ularni avtomatik ravishda `STORAGE_CHANNEL_ID` ko'rsatilgan yopiq kanalga nusxalaydi. Bot shu kanalda admin bo'lishi shart.
 
 ## SQLite ma'lumotlarini saqlash
 
