@@ -20,7 +20,7 @@ Repository'ni Render'ga ulang. `render.yaml` Blueprint sifatida ishlatilishi mum
 Environment variables:
 - `BOT_TOKEN` — @BotFather bergan token
 - `ADMIN_IDS` — admin Telegram ID'lari, vergul bilan ajratiladi (masalan: `123456789,987654321`)
-- `STORAGE_CHANNEL_ID` — bot admin qilingan yopiq saqlash kanalining ID raqami (masalan: `-1001234567890`)
+- `STORAGE_CHANNEL_ID` — bot xabar yubora oladigan yopiq saqlash kanalining yoki superguruhining ID raqami (masalan: `-1001234567890`)
 - `DB_PATH` — SQLite fayli manzili (default: `data/kino.db`)
 
 Start command: `python bot.py`
@@ -126,3 +126,8 @@ Hozirgi bosqich katalogni saytga ulaydi va videoni Telegram bot orqali olish dee
 ### Saqlash joyi
 
 Mavjud bot konfiguratsiyasidagi `STORAGE_CHANNEL_ID` hozir yopiq Telegram kanalini kutadi. Saqlash guruhi ishlatilsa, uning chat ID'si va botning guruhdagi ruxsatlari alohida tekshirilishi kerak. Bu API qo'shilishi saqlash manzilini o'zgartirmaydi.
+
+
+### Admin orqali kino ma'lumotlarini to'ldirish
+
+Video, kod va nomdan keyin bot ketma-ket janr, tavsif, yil, davomiylik va poster URL so'raydi. Ixtiyoriy maydonni o'tkazib yuborish uchun `/skip` yuboring. Bu ma'lumotlar FilmsIn.uz katalog API'siga ham uzatiladi.
