@@ -65,6 +65,20 @@ create table if not exists public.web_login_tokens (
   created_at timestamptz not null default now()
 );
 create index if not exists idx_web_login_tokens_user on public.web_login_tokens(user_id);
+
+-- Short-lived website login challenges confirmed by sharing the matching Telegram contact.
+create table if not exists public.web_phone_challenges (
+  token_hash text primary key,
+  user_id bigint not null references public.users(id) on delete cascade,
+  phone_digits text not null,
+  expires_at double precision not null,
+  verified_at timestamptz,
+  consumed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_web_phone_challenges_user on public.web_phone_challenges(user_id);
+alter table public.web_phone_challenges enable row level security;
+
 alter table public.web_login_tokens enable row level security;
 
 -- This database is accessed only by the trusted Render backend using its server-side
