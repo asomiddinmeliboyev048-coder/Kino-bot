@@ -74,6 +74,8 @@
       sessionStorage.setItem("filmsin:session", state.sessionToken);
       await syncProfileData();
       if (!state.sessionToken) throw new Error("Profil ma'lumotlari yuklanmadi. Sahifani yangilab, botdan /site havolasini qayta oling.");
+      $("#profilePanel").classList.add("open");
+      $("#profilePanel").setAttribute("aria-hidden", "false");
       showToast("Telegram profilingiz FilmsIn saytiga ulandi.");
     } catch (error) {
       showToast(error.message || "Profilni ulashda xatolik yuz berdi.");
