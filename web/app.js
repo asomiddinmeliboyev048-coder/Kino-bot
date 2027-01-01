@@ -232,7 +232,6 @@
     const botUrl = movie.telegram_url || (BOT_USERNAME
       ? "https://t.me/" + BOT_USERNAME + "?start=" + movie.code
       : "");
-    if (state.sessionToken) fetch(apiUrl("/api/me/history"), { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken }, body: JSON.stringify({ code: movie.code }) }).catch(() => {});
     const watch = $("#watchTelegram");
     watch.href = botUrl || "https://t.me/";
     watch.onclick = (event) => {
@@ -337,6 +336,10 @@
       return;
     }
     if (event.target.closest("[data-close-modal]")) closeModal();
+  });
+
+  $("#detailVideo").addEventListener("play", () => {
+    if (state.sessionToken && state.selected) fetch(apiUrl("/api/me/history"), { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken }, body: JSON.stringify({ code: state.selected.code }) }).catch(() => {});
   });
 
   $("#searchButton").addEventListener("click", performSearch);
