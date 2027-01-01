@@ -67,6 +67,7 @@ def _movie_json(row, bot_username: str) -> dict:
         "year": row["year"],
         "duration": row["duration"] or "",
         "poster_url": row["poster_url"] or "",
+        "poster_file_id": row["poster_file_id"] or "",
         "video_url": row["video_url"] or "",
         "is_featured": bool(row["is_featured"]),
         "telegram_url": f"https://t.me/{bot_username}?start={code}" if bot_username else "",
@@ -159,7 +160,7 @@ async def list_movies(request: web.Request) -> web.Response:
     total_row = await db.one("SELECT COUNT(*) AS total FROM movies" + where, *params)
     rows = await db.all(
         "SELECT code, title, kind, views, description, genre, year, duration, "
-        "poster_url, is_featured, video_url FROM movies" + where +
+        "poster_url, poster_file_id, is_featured, video_url FROM movies" + where +
         " ORDER BY is_featured DESC, views DESC, code DESC LIMIT ? OFFSET ?",
         *params, limit, offset,
     )
@@ -167,7 +168,9 @@ async def list_movies(request: web.Request) -> web.Response:
     items = []
     for row in rows:
         item = _movie_json(row, username)
-        if not item["poster_url"]:
+        if item["poster_file_id"]:
+            item["poster_url"] = f"{request.scheme}://{request.host}/api/movies/{item['code']}/poster-image"
+        elif not item["poster_url"]:
             item["poster_url"] = await _auto_poster(request, row)
         items.append(item)
     return web.json_response({
@@ -203,7 +206,7 @@ async def get_movie(request: web.Request) -> web.Response:
 
     row = await request.app["database"].one(
         "SELECT code, title, kind, views, description, genre, year, duration, "
-        "poster_url, is_featured, video_url FROM movies WHERE code=?",
+        "poster_url, poster_file_id, is_featured, video_url FROM movies WHERE code=?",
         int(raw_code),
     )
     if not row:
@@ -211,7 +214,49 @@ async def get_movie(request: web.Request) -> web.Response:
 
     username = await _bot_username(request)
     movie = _movie_json(row, username)
-    if not movie["poster_url"]:
+    if movie["poster_file_id"]:
+        movie["poster_url"] = f"{request.scheme}://{request.host}/api/movies/{movie['code']}/poster-image"
+    elif not movie["poster_url"]:
+        movie["poster_url"] = await _auto_poster(request, row)
+    return web.json_response({"movie": movie})
+
+
+async def movie_poster_image(request: web.Request) -> web.Response:
+    raw_code = request.match_info["code"]
+    if not CODE_RE.fullmatch(raw_code):
+        raise web.HTTPBadRequest(text="Kino kodi 3 xonali bo'lishi kerak")
+    row = await request.app["database"].one(
+        "SELECT poster_file_id FROM movies WHERE code=?", int(raw_code),
+    )
+    if not row or not row["poster_file_id"]:
+        raise web.HTTPNotFound(text="Kino rasmi topilmadi")
+    try:
+        bot = request.app["bot"]
+        telegram_file = await bot.get_file(row["poster_file_id"])
+        image_data = await bot.download_file(telegram_file.file_path)
+        body = image_data.getvalue() if hasattr(image_data, "getvalue") else image_data.read()
+        return web.Response(
+            body=body,
+            content_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"},
+        )
+    except Exception:
+        logging.exception("Could not load Telegram poster for movie %s", raw_code)
+        raise web.HTTPBadGateway(text="Telegram posterini yuklab bo'lmadi")
+
+
+async def latest_movie(request: web.Request) -> web.Response:
+    row = await request.app["database"].one(
+        "SELECT code, title, kind, views, description, genre, year, duration, "
+        "poster_url, poster_file_id, is_featured, video_url FROM movies ORDER BY code DESC LIMIT 1"
+    )
+    if not row:
+        return web.json_response({"movie": None})
+    username = await _bot_username(request)
+    movie = _movie_json(row, username)
+    if movie["poster_file_id"]:
+        movie["poster_url"] = f"{request.scheme}://{request.host}/api/movies/{movie['code']}/poster-image"
+    elif not movie["poster_url"]:
         movie["poster_url"] = await _auto_poster(request, row)
     return web.json_response({"movie": movie})
 
@@ -413,6 +458,8 @@ def setup_api_routes(app: web.Application, database, bot) -> None:
     app.router.add_route("*", "/api/me/history", watch_history)
     app.router.add_get("/api/movies", list_movies)
     app.router.add_get("/api/movies/{code}", get_movie)
+    app.router.add_get("/api/movies/{code}/poster-image", movie_poster_image)
+    app.router.add_get("/api/movies/latest", latest_movie)
     app.router.add_get("/api/movies/{code}/poster", refresh_movie_poster)
     app.router.add_get("/api/genres", list_genres)
     app.router.add_patch("/api/admin/movies/{code}", update_movie_metadata)
