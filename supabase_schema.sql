@@ -26,6 +26,7 @@ create table if not exists public.movies (
   year integer,
   duration text not null default '',
   poster_url text not null default '',
+  poster_file_id text not null default '',
   is_featured smallint not null default 0,
   video_url text not null default ''
 );
@@ -71,3 +72,6 @@ alter table public.movies enable row level security;
 alter table public.channels enable row level security;
 alter table public.saved_movies enable row level security;
 alter table public.watch_history enable row level security;
+
+-- Safe migration for databases created before Telegram poster uploads were supported.
+alter table public.movies add column if not exists poster_file_id text not null default '';
