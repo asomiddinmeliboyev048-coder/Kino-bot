@@ -122,6 +122,7 @@ class Database:
             "first_name": "ALTER TABLE users ADD COLUMN first_name TEXT NOT NULL DEFAULT ''",
             "last_name": "ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT ''",
             "photo_file_id": "ALTER TABLE users ADD COLUMN photo_file_id TEXT NOT NULL DEFAULT ''",
+            "photo_url": "ALTER TABLE users ADD COLUMN photo_url TEXT NOT NULL DEFAULT '',",
             "registered": "ALTER TABLE users ADD COLUMN registered INTEGER NOT NULL DEFAULT 0",
         }
         for column, statement in user_migrations.items():
