@@ -153,7 +153,8 @@
       renderMovies();
       $("#catalogCount").textContent = state.total + " ta film";
       $("#loadMore").hidden = !state.hasMore || state.savedOnly;
-      updateHero();
+      const latestResult = await api("/api/movies/latest").catch(() => ({ movie: null }));
+      updateHero(latestResult.movie);
     } catch (error) {
       console.error("FilmsIn catalog API:", error);
       if (!state.movies.length) {
@@ -229,17 +230,17 @@
     });
   }
 
-  function updateHero() {
-    const featured = state.movies.find(movie => movie.is_featured) || state.movies[0];
+  function updateHero(latestMovie) {
+    const featured = latestMovie || state.movies.find(movie => movie.is_featured) || state.movies[0];
     if (!featured) return;
     $("#heroTitle").innerHTML = escapeHTML(featured.title) + '<br><em>FilmsIn tanlovi.</em>';
     $("#heroDescription").textContent = featured.description || "Ushbu filmni FilmsIn katalogidan toping va Telegram bot orqali tomosha qilishni boshlang.";
     $("#heroMeta").innerHTML = '<span>★ FILMSIN TAVSIYASI</span><span>•</span><span>' +
       escapeHTML(featured.year || "KINO") + '</span><span>•</span><span>' +
       escapeHTML(featured.genre || "KATALOG") + '</span>';
-    if (featured.poster_url) {
-      $("#heroBackdrop").style.backgroundImage = 'url("' + featured.poster_url.replace(/["\\]/g, "") + '")';
-    }
+    $("#heroBackdrop").style.backgroundImage = featured.poster_url
+      ? 'url("' + featured.poster_url.replace(/["\\]/g, "") + '")'
+      : "linear-gradient(110deg,#11151d,#252a33 50%,#090a0d)";
     $("#heroInfo").onclick = () => openMovie(featured.code);
   }
 
@@ -269,24 +270,6 @@
       '<span' + (i === 0 ? ' class="gold"' : '') + '>' + escapeHTML(item) + '</span>'
     ).join("");
     $("#detailDescription").textContent = movie.description || "Ushbu film haqida tavsif hozircha kiritilmagan.";
-    const player = $("#detailVideo");
-    const streamFrame = $("#detailStream");
-    player.pause();
-    player.removeAttribute("src");
-    player.hidden = true;
-    streamFrame.hidden = true;
-    streamFrame.removeAttribute("src");
-    const videoValue = String(movie.video_url || "").trim();
-    const streamMatch = videoValue.match(/(?:iframe\.videodelivery\.net|customer-[a-z0-9-]+\.cloudflarestream\.com)\/([a-z0-9_-]{32})/i);
-    const streamUid = streamMatch ? streamMatch[1] : (/^[a-z0-9_-]{32}$/i.test(videoValue) ? videoValue : "");
-    if (streamUid) {
-      streamFrame.src = "https://iframe.videodelivery.net/" + encodeURIComponent(streamUid);
-      streamFrame.hidden = false;
-    } else if (videoValue) {
-      player.src = videoValue;
-      player.hidden = false;
-      player.load();
-    }
     const botUrl = movie.telegram_url || (BOT_USERNAME
       ? "https://t.me/" + BOT_USERNAME + "?start=" + movie.code
       : "");
@@ -305,8 +288,6 @@
   }
 
   function closeModal() {
-    const player = $("#detailVideo");
-    if (player) { player.pause(); player.removeAttribute("src"); }
     $("#movieModal").classList.remove("open");
     $("#movieModal").setAttribute("aria-hidden", "true");
     document.body.style.overflow = "";
@@ -406,13 +387,6 @@
       return;
     }
     if (event.target.closest("[data-close-modal]")) closeModal();
-  });
-
-  $("#detailVideo").addEventListener("play", () => {
-    if (state.sessionToken && state.selected) fetch(apiUrl("/api/me/history"), { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken }, body: JSON.stringify({ code: state.selected.code }) }).catch(() => {});
-  });
-  $("#detailVideo").addEventListener("error", () => {
-    if (state.selected && state.selected.video_url) showToast("Video ochilmadi. Havola to'g'ridan-to'g'ri MP4 bo'lishi va server video faylga ruxsat berishi kerak.");
   });
 
   $("#searchButton").addEventListener("click", performSearch);
