@@ -94,3 +94,5 @@ body{background:radial-gradient(ellipse at 80% -15%,#252a33 0,transparent 34%),v
 }
 @media(min-width:430px) and (max-width:760px){.movie-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:21px 11px}}
 @media(max-width:360px){.main-area{padding:0 11px}.topbar{margin:0 -11px;padding:0 11px}.hero-content{padding:18px 15px}.hero h1{font-size:33px}.movie-grid{gap:16px 9px}}
+
+.poster-wrap:has(img[style*='display: none'])::before{content:'FILMSIN';position:absolute;inset:0;display:grid;place-items:center;color:#ffffff2b;font:800 22px Outfit,sans-serif;letter-spacing:5px;background:radial-gradient(circle at 50% 30%,#ffffff12,transparent 55%)}
