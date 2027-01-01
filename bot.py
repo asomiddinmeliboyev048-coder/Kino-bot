@@ -146,7 +146,7 @@ class Database:
                 ALTER TABLE web_phone_challenges RENAME TO web_phone_challenges_old;
                 CREATE TABLE web_phone_challenges(
                     token_hash TEXT PRIMARY KEY, user_id INTEGER,
-                    phone_digits TEXT NOT NULL, expires_at REAL NOT NULL,
+                    phone_digits TEXT, expires_at REAL NOT NULL,
                     verified_at TEXT, consumed_at TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
