@@ -386,6 +386,7 @@ def setup_api_routes(app: web.Application, database, bot) -> None:
     app["bot"] = bot
     app.router.add_get("/api/health", api_health)
     app.router.add_post("/api/auth/telegram", telegram_auth)
+    app.router.add_post("/api/auth/bot-link", bot_link_auth)
     app.router.add_get("/api/me", current_user)
     app.router.add_patch("/api/me/language", update_profile_language)
     app.router.add_route("*", "/api/me/saved", saved_movies)
@@ -430,6 +431,42 @@ async def telegram_auth(request: web.Request) -> web.Response:
     if avatar_url:
         await request.app["database"].run("UPDATE users SET photo_url=? WHERE id=?", avatar_url, user_id)
         profile["photo_url"] = avatar_url
+    profile["avatar_url"] = profile.get("photo_url", "")
+    return web.json_response({"user": profile, "session_token": _make_session(user_id)})
+
+
+async def bot_link_auth(request: web.Request) -> web.Response:
+    """Consume a short-lived, one-time login link created after bot contact verification."""
+    try:
+        payload = await request.json()
+    except Exception:
+        raise web.HTTPBadRequest(text="JSON yuborilishi kerak")
+    raw_token = str(payload.get("token", "") if isinstance(payload, dict) else "").strip()
+    if not raw_token or len(raw_token) > 200:
+        raise web.HTTPBadRequest(text="Kirish havolasi noto'g'ri")
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    db = request.app["database"]
+    row = await db.one(
+        "SELECT user_id, expires_at FROM web_login_tokens WHERE token_hash=? AND consumed_at IS NULL",
+        token_hash,
+    )
+    if not row or float(row["expires_at"]) <= time.time():
+        raise web.HTTPUnauthorized(text="Kirish havolasi eskirgan yoki ishlatilgan. Botdan yangi havola oling.")
+    changed = await db.run(
+        "UPDATE web_login_tokens SET consumed_at=CURRENT_TIMESTAMP "
+        "WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?",
+        token_hash, time.time(),
+    )
+    if changed != 1:
+        raise web.HTTPUnauthorized(text="Kirish havolasi allaqachon ishlatilgan. Botdan yangi havola oling.")
+    user_id = int(row["user_id"])
+    profile_row = await db.one(
+        "SELECT id, name, username, first_name, last_name, phone, language, photo_file_id, photo_url, registered "
+        "FROM users WHERE id=? AND registered=1", user_id,
+    )
+    if not profile_row:
+        raise web.HTTPForbidden(text="Telegram profilingiz ro'yxatdan o'tmagan")
+    profile = dict(profile_row)
     profile["avatar_url"] = profile.get("photo_url", "")
     return web.json_response({"user": profile, "session_token": _make_session(user_id)})
 
