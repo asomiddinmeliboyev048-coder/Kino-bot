@@ -12,6 +12,7 @@ import logging
 import time
 import os
 import re
+import secrets
 
 from aiohttp import web
 
@@ -21,6 +22,10 @@ PUBLIC_FIELDS = {
     "is_featured",
 }
 CODE_RE = re.compile(r"^[1-9][0-9]{2}$")
+
+def _phone_digits(value: str) -> str:
+    return re.sub(r"\\D", "", str(value or ""))
+
 
 def _normalize(value: str) -> str:
     table = str.maketrans({"ʻ": "'", "ʼ": "'", "’": "'", "‘": "'"})
@@ -315,6 +320,65 @@ async def current_user(request: web.Request) -> web.Response:
     profile["avatar_url"] = profile.get("photo_url", "")
     return web.json_response({"user": profile})
 
+async def start_phone_verification(request: web.Request) -> web.Response:
+    try:
+        payload = await request.json()
+        phone = _phone_digits(payload.get("phone", "") if isinstance(payload, dict) else "")
+    except Exception:
+        raise web.HTTPBadRequest(text="Telefon raqamini kiriting")
+    if not 9 <= len(phone) <= 15:
+        raise web.HTTPBadRequest(text="Telefon raqami noto'g'ri formatda")
+    db = request.app["database"]
+    rows = await db.all("SELECT id, phone FROM users WHERE registered=1")
+    user_id = next((int(row["id"]) for row in rows if _phone_digits(row["phone"]) == phone), None)
+    if not user_id:
+        raise web.HTTPNotFound(text="Bu raqam bilan tasdiqlangan FilmsIn Telegram profili topilmadi. Avval botda ro'yxatdan o'ting.")
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    await db.run(
+        "INSERT INTO web_phone_challenges(token_hash, user_id, phone_digits, expires_at) VALUES(?, ?, ?, ?)",
+        token_hash, user_id, phone, time.time() + 300,
+    )
+    username = await _bot_username(request)
+    if not username:
+        raise web.HTTPServiceUnavailable(text="Telegram bot manzili topilmadi")
+    return web.json_response({
+        "status": "pending", "token": raw_token,
+        "bot_url": f"https://t.me/{username}?start=verify_{raw_token}", "expires_in": 300,
+    })
+
+
+async def phone_verification_status(request: web.Request) -> web.Response:
+    raw_token = request.query.get("token", "").strip()
+    if not raw_token or len(raw_token) > 200:
+        raise web.HTTPBadRequest(text="Tasdiqlash tokeni noto'g'ri")
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    db = request.app["database"]
+    row = await db.one(
+        "SELECT user_id, expires_at, verified_at, consumed_at FROM web_phone_challenges WHERE token_hash=?",
+        token_hash,
+    )
+    if not row or row["consumed_at"] or float(row["expires_at"]) <= time.time():
+        raise web.HTTPGone(text="Tasdiqlash muddati tugadi. Qaytadan urinib ko'ring.")
+    if not row["verified_at"]:
+        return web.json_response({"status": "pending"})
+    changed = await db.run(
+        "UPDATE web_phone_challenges SET consumed_at=CURRENT_TIMESTAMP "
+        "WHERE token_hash=? AND consumed_at IS NULL AND verified_at IS NOT NULL AND expires_at>?",
+        token_hash, time.time(),
+    )
+    if changed != 1:
+        raise web.HTTPGone(text="Tasdiqlash havolasi ishlatilgan yoki muddati tugagan")
+    user_id = int(row["user_id"])
+    profile = await db.one(
+        "SELECT id, name, username, first_name, last_name, phone, language, photo_file_id, photo_url, registered "
+        "FROM users WHERE id=? AND registered=1", user_id,
+    )
+    if not profile:
+        raise web.HTTPUnauthorized(text="Telegram profilingiz topilmadi")
+    return web.json_response({"status": "verified", "user": dict(profile), "session_token": _make_session(user_id)})
+
+
 async def update_profile_language(request: web.Request) -> web.Response:
     user_id = _session_user_id(request)
     try:
@@ -452,6 +516,8 @@ def setup_api_routes(app: web.Application, database, bot) -> None:
     app.router.add_get("/api/health", api_health)
     app.router.add_post("/api/auth/telegram", telegram_auth)
     app.router.add_post("/api/auth/bot-link", bot_link_auth)
+    app.router.add_post("/api/auth/phone-start", start_phone_verification)
+    app.router.add_get("/api/auth/phone-status", phone_verification_status)
     app.router.add_get("/api/me", current_user)
     app.router.add_patch("/api/me/language", update_profile_language)
     app.router.add_route("*", "/api/me/saved", saved_movies)
