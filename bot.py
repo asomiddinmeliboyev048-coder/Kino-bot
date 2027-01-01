@@ -117,7 +117,7 @@ class Database:
             );
             CREATE TABLE IF NOT EXISTS web_phone_challenges(
                 token_hash TEXT PRIMARY KEY, user_id INTEGER,
-                phone_digits TEXT NOT NULL, expires_at REAL NOT NULL,
+                phone_digits TEXT, expires_at REAL NOT NULL,
                 verified_at TEXT, consumed_at TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
@@ -146,7 +146,22 @@ class Database:
                 ALTER TABLE web_phone_challenges RENAME TO web_phone_challenges_old;
                 CREATE TABLE web_phone_challenges(
                     token_hash TEXT PRIMARY KEY, user_id INTEGER,
-                    phone_digits TEXT NOT NULL, expires_at REAL NOT NULL,
+                    phone_digits TEXT, expires_at REAL NOT NULL,
+                    verified_at TEXT, consumed_at TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                INSERT INTO web_phone_challenges(token_hash,user_id,phone_digits,expires_at,verified_at,consumed_at,created_at)
+                SELECT token_hash,user_id,phone_digits,expires_at,verified_at,consumed_at,created_at
+                FROM web_phone_challenges_old;
+                DROP TABLE web_phone_challenges_old;
+            """)
+        challenge_phone = next((row for row in challenge_columns if row["name"] == "phone_digits"), None)
+        if challenge_phone and challenge_phone["notnull"]:
+            await self.conn.executescript("""
+                ALTER TABLE web_phone_challenges RENAME TO web_phone_challenges_old;
+                CREATE TABLE web_phone_challenges(
+                    token_hash TEXT PRIMARY KEY, user_id INTEGER,
+                    phone_digits TEXT, expires_at REAL NOT NULL,
                     verified_at TEXT, consumed_at TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
@@ -698,16 +713,13 @@ async def choose_language(callback: CallbackQuery, state: FSMContext):
         "last_name=excluded.last_name, name=excluded.name, active=1",
         user.id, user.full_name, language, user.username or "", user.first_name or "", user.last_name or "",
     )
-    await state.set_state(Registration.phone)
-    labels = {"uz": "📱 Telefon raqamimni yuborish", "ru": "📱 Отправить номер телефона", "en": "📱 Share my phone number"}
-    prompts = {"uz": "Davom etish uchun telefon raqamingizni tugma orqali yuboring.", "ru": "Отправьте номер телефона с помощью кнопки ниже.", "en": "Please share your phone number using the button below."}
+    await state.clear()
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer(
-        prompts[language],
-        reply_markup=ReplyKeyboardMarkup(
-            keyboard=[[KeyboardButton(text=labels[language], request_contact=True)]],
-            resize_keyboard=True, one_time_keyboard=True,
-        ),
+        translated(language, "Til saqlandi. Kino kodini yoki nomini yuboring. Profilni ulash uchun saytdagi Profil bo‘limidan kontakt yuboring.",
+                   "Язык сохранён. Отправьте код или название фильма. Чтобы связать профиль, поделитесь контактом в разделе Профиль на сайте.",
+                   "Language saved. Send a movie code or title. To link your profile, share your contact from the website Profile section."),
+        reply_markup=menu(user.id),
     )
     await callback.answer()
 
@@ -728,7 +740,7 @@ async def complete_registration(message: Message, state: FSMContext, bot: Bot):
         )
         if (not challenge or challenge["verified_at"] or float(challenge["expires_at"]) <= time.time()
                 or (challenge["user_id"] is not None and int(challenge["user_id"]) != message.from_user.id)
-                or phone_digits(contact.phone_number) != challenge["phone_digits"]):
+                or (challenge["phone_digits"] and phone_digits(contact.phone_number) != challenge["phone_digits"])):
             await message.answer("❌ Telefon raqami mos kelmadi. Saytdagi raqam bilan aynan shu Telegram akkauntining kontaktini yuboring.")
             return
         user = message.from_user
@@ -746,9 +758,9 @@ async def complete_registration(message: Message, state: FSMContext, bot: Bot):
             user.first_name or "", user.last_name or "", photo_file_id,
         )
         await db.run(
-            "UPDATE web_phone_challenges SET user_id=?, verified_at=CURRENT_TIMESTAMP "
+            "UPDATE web_phone_challenges SET user_id=?, phone_digits=?, verified_at=CURRENT_TIMESTAMP "
             "WHERE token_hash=? AND verified_at IS NULL AND expires_at>?",
-            user.id, challenge_hash, time.time(),
+            user.id, phone_digits(contact.phone_number), challenge_hash, time.time(),
         )
         await state.clear()
         await message.answer("✅ Ro'yxatdan o'tdingiz! Telegram profilingiz FilmsIn saytida saqlandi va tasdiqlandi.", reply_markup=menu(user.id))
@@ -808,6 +820,43 @@ async def start_command(
 ):
     await state.clear()
     argument = command.args or ""
+    if argument.startswith("profile_"):
+        raw_challenge = argument[len("profile_"):]
+        challenge_hash = hashlib.sha256(raw_challenge.encode()).hexdigest()
+        challenge = await db.one(
+            "SELECT user_id, expires_at, verified_at FROM web_phone_challenges WHERE token_hash=?",
+            challenge_hash,
+        )
+        if not challenge or challenge["verified_at"] or float(challenge["expires_at"]) <= time.time():
+            await message.answer("❌ Havola eskirgan. Saytdagi Profil bo'limidan qayta urinib ko'ring.")
+            return
+        user = message.from_user
+        await db.run(
+            "INSERT INTO users(id, name, language, username, first_name, last_name, active, registered) "
+            "VALUES(?, ?, 'uz', ?, ?, ?, 1, 0) ON CONFLICT(id) DO UPDATE SET "
+            "name=excluded.name, username=excluded.username, first_name=excluded.first_name, "
+            "last_name=excluded.last_name, active=1",
+            user.id, user.full_name, user.username or "", user.first_name or "", user.last_name or "",
+        )
+        bound = await db.run(
+            "UPDATE web_phone_challenges SET user_id=? WHERE token_hash=? AND (user_id IS NULL OR user_id=?) "
+            "AND verified_at IS NULL AND expires_at>?",
+            user.id, challenge_hash, user.id, time.time(),
+        )
+        if bound != 1:
+            await message.answer("❌ Bu havola boshqa Telegram akkauntiga bog'langan yoki muddati tugagan.")
+            return
+        await state.set_state(Registration.phone)
+        await state.update_data(web_phone_challenge_hash=challenge_hash)
+        await message.answer(
+            "📱 FilmsIn profilingizni saqlash uchun quyidagi tugma orqali Telegram kontaktingizni ulashing.",
+            reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text="📱 Kontaktni ulashish", request_contact=True)]],
+                resize_keyboard=True, one_time_keyboard=True,
+            ),
+        )
+        return
+
     if argument.startswith("verify_"):
         raw_challenge = argument[len("verify_"):]
         challenge_hash = hashlib.sha256(raw_challenge.encode()).hexdigest()
@@ -845,17 +894,15 @@ async def start_command(
         )
         return
     code = int(argument) if is_movie_code(argument) else 0
-    existing = await db.one("SELECT registered, language FROM users WHERE id=?", message.from_user.id)
-    if not existing or not existing["registered"]:
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🇺🇿 O'zbekcha", callback_data="lang:uz")],
-            [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang:ru")],
-            [InlineKeyboardButton(text="🇬🇧 English", callback_data="lang:en")],
-        ])
-        await state.update_data(pending_code=code)
-        await state.set_state(Registration.language)
-        await message.answer("👋 FilmsIn'ga xush kelibsiz! Avval tilni tanlang:", reply_markup=keyboard)
-        return
+    user = message.from_user
+    await db.run(
+        "INSERT INTO users(id, name, language, username, first_name, last_name, active, registered) "
+        "VALUES(?, ?, 'uz', ?, ?, ?, 1, 0) ON CONFLICT(id) DO UPDATE SET "
+        "name=excluded.name, username=excluded.username, first_name=excluded.first_name, "
+        "last_name=excluded.last_name, active=1",
+        user.id, user.full_name, user.username or "", user.first_name or "", user.last_name or "",
+    )
+    existing = await db.one("SELECT registered, language FROM users WHERE id=?", user.id)
 
     if not await subscription_gate(bot, message.from_user.id, code):
         return
