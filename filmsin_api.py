@@ -4,6 +4,7 @@ The API deliberately never returns Telegram file_id values or the bot token.
 Movie playback is initiated through the bot's deep link until a separate,
 size-aware streaming service is configured.
 """
+import base64
 import hashlib
 import hmac
 import json
@@ -154,6 +155,91 @@ async def list_genres(request: web.Request) -> web.Response:
     })
 
 
+def _session_secret() -> bytes:
+    configured = os.getenv("APP_SESSION_SECRET", "").strip()
+    token = configured or os.getenv("BOT_TOKEN", "").strip()
+    if not token:
+        raise web.HTTPServiceUnavailable(text="Session secret sozlanmagan")
+    return hashlib.sha256(token.encode()).digest()
+
+
+def _make_session(user_id: int) -> str:
+    payload = json.dumps({"uid": user_id, "exp": int(time.time()) + 7 * 86400}, separators=(",", ":")).encode()
+    body = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    signature = hmac.new(_session_secret(), body.encode(), hashlib.sha256).hexdigest()
+    return body + "." + signature
+
+
+def _session_user_id(request: web.Request) -> int:
+    token = request.headers.get("Authorization", "")
+    if not token.startswith("Bearer "):
+        raise web.HTTPUnauthorized(text="Avval Telegram orqali kiring")
+    try:
+        body, signature = token[7:].split(".", 1)
+        expected = hmac.new(_session_secret(), body.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError("signature")
+        payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        if int(payload["exp"]) < time.time():
+            raise ValueError("expired")
+        return int(payload["uid"])
+    except Exception:
+        raise web.HTTPUnauthorized(text="Sessiya yaroqsiz yoki muddati tugagan. Qayta kiring.")
+
+
+async def current_user(request: web.Request) -> web.Response:
+    user_id = _session_user_id(request)
+    row = await request.app["database"].one(
+        "SELECT id, name, username, first_name, last_name, phone, language, photo_file_id, registered "
+        "FROM users WHERE id=? AND registered=1", user_id,
+    )
+    if not row:
+        raise web.HTTPUnauthorized(text="Foydalanuvchi topilmadi")
+    profile = dict(row)\n    profile["avatar_url"] = str(payload.get("photo_url", ""))[:1000]\n    return web.json_response({"user": profile, "session_token": _make_session(user_id)})
+
+
+async def saved_movies(request: web.Request) -> web.Response:
+    user_id = _session_user_id(request)
+    db = request.app["database"]
+    if request.method == "GET":
+        rows = await db.all("SELECT movie_code FROM saved_movies WHERE user_id=? ORDER BY created_at DESC", user_id)
+        return web.json_response({"items": [f"{int(row['movie_code']):03d}" for row in rows]})
+    try:
+        payload = await request.json()
+        codes = payload.get("codes", []) if isinstance(payload, dict) else []
+        if not isinstance(codes, list) or len(codes) > 500:
+            raise ValueError()
+        normalized = sorted({int(str(code)) for code in codes if re.fullmatch(r"\\d{3}", str(code))})
+    except Exception:
+        raise web.HTTPBadRequest(text="Saqlangan kino kodlari noto'g'ri")
+    await db.run("DELETE FROM saved_movies WHERE user_id=?", user_id)
+    for code in normalized:
+        await db.run("INSERT OR IGNORE INTO saved_movies(user_id, movie_code) SELECT ?, code FROM movies WHERE code=?", user_id, code)
+    return web.json_response({"status": "ok", "count": len(normalized)})
+
+
+async def watch_history(request: web.Request) -> web.Response:
+    user_id = _session_user_id(request)
+    db = request.app["database"]
+    if request.method == "GET":
+        rows = await db.all(
+            "SELECT h.movie_code, h.watched_at, m.title, m.poster_url FROM watch_history h "
+            "JOIN movies m ON m.code=h.movie_code WHERE h.user_id=? ORDER BY h.watched_at DESC LIMIT 100", user_id,
+        )
+        return web.json_response({"items": [dict(row) for row in rows]})
+    try:
+        payload = await request.json()
+        code = int(payload.get("code"))
+    except Exception:
+        raise web.HTTPBadRequest(text="Kino kodi noto'g'ri")
+    if not await db.one("SELECT code FROM movies WHERE code=?", code):
+        raise web.HTTPNotFound(text="Kino topilmadi")
+    await db.run(
+        "INSERT INTO watch_history(user_id, movie_code, watched_at) VALUES(?, ?, CURRENT_TIMESTAMP)", user_id, code,
+    )
+    return web.json_response({"status": "ok"})
+
+
 def _authorized(request: web.Request) -> bool:
     expected = os.getenv("ADMIN_API_KEY", "").strip()
     supplied = request.headers.get("Authorization", "")
@@ -229,7 +315,7 @@ async def update_movie_metadata(request: web.Request) -> web.Response:
 def setup_api_routes(app: web.Application, database, bot) -> None:
     app["database"] = database
     app["bot"] = bot
-    app.router.add_get("/api/health", api_health)\n    app.router.add_post("/api/auth/telegram", telegram_auth)
+    app.router.add_get("/api/health", api_health)\n    app.router.add_post("/api/auth/telegram", telegram_auth)\n    app.router.add_get("/api/me", current_user)\n    app.router.add_route("*", "/api/me/saved", saved_movies)\n    app.router.add_route("*", "/api/me/history", watch_history)
     app.router.add_get("/api/movies", list_movies)
     app.router.add_get("/api/movies/{code}", get_movie)
     app.router.add_get("/api/genres", list_genres)
