@@ -54,6 +54,31 @@
     $("#profileDetails").insertAdjacentHTML("beforeend", '<div class="profile-history"><strong>Oxirgi tomosha qilinganlar</strong>' + historyMarkup + '</div>');
   }
 
+  async function consumeBotLoginToken() {
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get("login_token");
+    if (!token) return;
+    params.delete("login_token");
+    const cleanUrl = window.location.pathname + (params.toString() ? "?" + params.toString() : "") + window.location.hash;
+    window.history.replaceState({}, document.title, cleanUrl);
+    try {
+      const response = await fetch(apiUrl("/api/auth/bot-link"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({ token })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || data.error || "Saytga kirish havolasi eskirgan. Botdan yangi havola oling.");
+      state.sessionToken = data.session_token || "";
+      if (!state.sessionToken) throw new Error("Sayt sessiyasi yaratilmadi.");
+      sessionStorage.setItem("filmsin:session", state.sessionToken);
+      await syncProfileData();
+      showToast("Telegram profilingiz FilmsIn saytiga ulandi.");
+    } catch (error) {
+      showToast(error.message || "Profilni ulashda xatolik yuz berdi.");
+    }
+  }
+
   async function syncProfileData() {
     if (!state.sessionToken) return;
     try {
@@ -177,7 +202,7 @@
       const code = String(movie.code);
       const saved = state.saved.includes(code);
       const image = movie.poster_url
-        ? '<img src="' + escapeHTML(movie.poster_url) + '" alt="' + escapeHTML(movie.title) + '" loading="lazy" onerror="this.style.display=\'none\'">'
+        ? '<img src="' + escapeHTML(movie.poster_url) + '" alt="' + escapeHTML(movie.title) + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display=\'none\';this.parentElement.classList.add(\'poster-error\')">'
         : "";
       return '<article class="movie-card" data-code="' + escapeHTML(code) + '" style="animation-delay:' + Math.min(index * 35, 280) + 'ms">' +
         '<div class="poster-wrap">' + image +
@@ -230,10 +255,23 @@
     ).join("");
     $("#detailDescription").textContent = movie.description || "Ushbu film haqida tavsif hozircha kiritilmagan.";
     const player = $("#detailVideo");
+    const streamFrame = $("#detailStream");
     player.pause();
     player.removeAttribute("src");
-    player.hidden = !movie.video_url;
-    if (movie.video_url) { player.src = movie.video_url; player.load(); }
+    player.hidden = true;
+    streamFrame.hidden = true;
+    streamFrame.removeAttribute("src");
+    const videoValue = String(movie.video_url || "").trim();
+    const streamMatch = videoValue.match(/(?:iframe\.videodelivery\.net|customer-[a-z0-9-]+\.cloudflarestream\.com)\/([a-z0-9_-]{32})/i);
+    const streamUid = streamMatch ? streamMatch[1] : (/^[a-z0-9_-]{32}$/i.test(videoValue) ? videoValue : "");
+    if (streamUid) {
+      streamFrame.src = "https://iframe.videodelivery.net/" + encodeURIComponent(streamUid);
+      streamFrame.hidden = false;
+    } else if (videoValue) {
+      player.src = videoValue;
+      player.hidden = false;
+      player.load();
+    }
     const botUrl = movie.telegram_url || (BOT_USERNAME
       ? "https://t.me/" + BOT_USERNAME + "?start=" + movie.code
       : "");
@@ -279,16 +317,27 @@
     renderMovies();
   }
 
+  function openSearchPanel() {
+    const panel = $("#searchSection");
+    panel.classList.add("open");
+    $("#focusSearch").setAttribute("aria-expanded", "true");
+    window.setTimeout(() => $("#searchInput").focus(), 120);
+  }
+
+  function closeSearchPanel() {
+    $("#searchSection").classList.remove("open");
+    $("#focusSearch").setAttribute("aria-expanded", "false");
+  }
+
   function setPage(page) {
     state.savedOnly = page === "saved";
     document.querySelectorAll("[data-page]").forEach(link => {
       link.classList.toggle("active", link.dataset.page === page);
     });
     const names = { home: "Bosh sahifa", search: "Qidiruv", genres: "Janrlar", saved: "Saqlanganlar" };
-    $("#currentSection").textContent = names[page] || "Bosh sahifa";
+    if ($("#currentSection")) $("#currentSection").textContent = names[page] || "Bosh sahifa";
     if (page === "search") {
-      $("#searchSection").scrollIntoView({ behavior: "smooth", block: "center" });
-      setTimeout(() => $("#searchInput").focus(), 250);
+      openSearchPanel();
     } else if (page === "genres") {
       $("#genresSection").scrollIntoView({ behavior: "smooth" });
     } else if (page === "saved") {
@@ -311,6 +360,7 @@
       return;
     }
     state.savedOnly = false;
+    closeSearchPanel();
     loadMovies({ reset: true });
   }
 
@@ -346,6 +396,9 @@
   $("#detailVideo").addEventListener("play", () => {
     if (state.sessionToken && state.selected) fetch(apiUrl("/api/me/history"), { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken }, body: JSON.stringify({ code: state.selected.code }) }).catch(() => {});
   });
+  $("#detailVideo").addEventListener("error", () => {
+    if (state.selected && state.selected.video_url) showToast("Video ochilmadi. Havola to'g'ridan-to'g'ri MP4 bo'lishi va server video faylga ruxsat berishi kerak.");
+  });
 
   $("#searchButton").addEventListener("click", performSearch);
   $("#searchInput").addEventListener("keydown", event => {
@@ -357,7 +410,10 @@
   $("#codeInput").addEventListener("input", event => {
     event.target.value = event.target.value.replace(/\D/g, "").slice(0, 3);
   });
-  $("#focusSearch").addEventListener("click", () => setPage("search"));
+  $("#focusSearch").addEventListener("click", () => {
+    if ($("#searchSection").classList.contains("open")) closeSearchPanel();
+    else openSearchPanel();
+  });
   function openProfile() {
     const panel = $("#profilePanel");
     panel.classList.add("open");
@@ -447,7 +503,7 @@
     if (state.selected) toggleSaved(state.selected.code);
   });
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape") closeModal();
+    if (event.key === "Escape") { closeModal(); closeSearchPanel(); }
     if (event.key === "/" && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
       event.preventDefault();
       setPage("search");
@@ -458,4 +514,5 @@
   loadGenres();
   loadMovies();
   if (state.sessionToken) syncProfileData();
+  consumeBotLoginToken();
 })();
