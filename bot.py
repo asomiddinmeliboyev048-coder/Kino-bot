@@ -57,63 +57,72 @@ CANCEL = "❌ Bekor qilish"
 
 
 class Database:
+    """SQLite locally; Supabase PostgreSQL when DATABASE_URL is configured."""
     def __init__(self):
         self.conn = None
+        self.backend = "sqlite"
+
+    @staticmethod
+    def _pg_sql(sql: str) -> str:
+        import re
+        index = 0
+        def replace(_match):
+            nonlocal index
+            index += 1
+            return "$" + str(index)
+        return re.sub(r"\?", replace, sql)
 
     async def open(self, path: str):
+        database_url = os.getenv("DATABASE_URL", "").strip()
+        if database_url:
+            import asyncpg
+            self.conn = await asyncpg.connect(database_url, ssl="require", command_timeout=30)
+            self.backend = "postgres"
+            schema_path = Path(__file__).with_name("supabase_schema.sql")
+            await self.conn.execute(schema_path.read_text(encoding="utf-8"))
+            logging.info("Connected to Supabase PostgreSQL")
+            return
+
+        self.backend = "sqlite"
         self.conn = await aiosqlite.connect(path)
         self.conn.row_factory = aiosqlite.Row
         await self.conn.execute("PRAGMA journal_mode=WAL")
         await self.conn.execute("PRAGMA busy_timeout=5000")
         await self.conn.executescript("""
             CREATE TABLE IF NOT EXISTS users(
-                id INTEGER PRIMARY KEY,
-                name TEXT,
-                joined TEXT DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER DEFAULT 1,
-                language TEXT NOT NULL DEFAULT '',
-                phone TEXT NOT NULL DEFAULT '',
-                username TEXT NOT NULL DEFAULT '',
-                first_name TEXT NOT NULL DEFAULT '',
-                last_name TEXT NOT NULL DEFAULT '',
-                photo_file_id TEXT NOT NULL DEFAULT '',
-                photo_url TEXT NOT NULL DEFAULT '',
+                id INTEGER PRIMARY KEY, name TEXT, joined TEXT DEFAULT CURRENT_TIMESTAMP,
+                active INTEGER DEFAULT 1, language TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',
+                first_name TEXT NOT NULL DEFAULT '', last_name TEXT NOT NULL DEFAULT '',
+                photo_file_id TEXT NOT NULL DEFAULT '', photo_url TEXT NOT NULL DEFAULT '',
                 registered INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS movies(
-                code INTEGER PRIMARY KEY,
-                file_id TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                title TEXT NOT NULL,
-                norm TEXT NOT NULL,
-                views INTEGER DEFAULT 0
+                code INTEGER PRIMARY KEY, file_id TEXT NOT NULL, kind TEXT NOT NULL,
+                title TEXT NOT NULL, norm TEXT NOT NULL, views INTEGER DEFAULT 0,
+                description TEXT NOT NULL DEFAULT '', genre TEXT NOT NULL DEFAULT 'Boshqa',
+                year INTEGER, duration TEXT NOT NULL DEFAULT '', poster_url TEXT NOT NULL DEFAULT '',
+                is_featured INTEGER NOT NULL DEFAULT 0, video_url TEXT NOT NULL DEFAULT ''
             );
-            CREATE TABLE IF NOT EXISTS channels(
-                chat_id INTEGER PRIMARY KEY,
-                title TEXT,
-                url TEXT
-            );
+            CREATE TABLE IF NOT EXISTS channels(chat_id INTEGER PRIMARY KEY, title TEXT, url TEXT);
             CREATE TABLE IF NOT EXISTS saved_movies(
-                user_id INTEGER NOT NULL,
-                movie_code INTEGER NOT NULL,
+                user_id INTEGER NOT NULL, movie_code INTEGER NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(user_id, movie_code),
                 FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
                 FOREIGN KEY(movie_code) REFERENCES movies(code) ON DELETE CASCADE
             );
             CREATE TABLE IF NOT EXISTS watch_history(
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                movie_code INTEGER NOT NULL,
-                watched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+                movie_code INTEGER NOT NULL, watched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
                 FOREIGN KEY(movie_code) REFERENCES movies(code) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_movies_norm ON movies(norm);
             CREATE INDEX IF NOT EXISTS idx_movies_views ON movies(views DESC);
             CREATE INDEX IF NOT EXISTS idx_users_active ON users(active);
+            CREATE INDEX IF NOT EXISTS idx_movies_genre ON movies(genre);
         """)
-        # Safe additive user migration: existing users and movie records remain intact.
         user_columns = {row["name"] for row in await (await self.conn.execute("PRAGMA table_info(users)")).fetchall()}
         user_migrations = {
             "language": "ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT ''",
@@ -128,11 +137,8 @@ class Database:
         for column, statement in user_migrations.items():
             if column not in user_columns:
                 await self.conn.execute(statement)
-        # Safe additive migration: keep all existing movie records and bot workflows.
-        existing_columns = {
-            row["name"] for row in await (await self.conn.execute("PRAGMA table_info(movies)")).fetchall()
-        }
-        migrations = {
+        movie_columns = {row["name"] for row in await (await self.conn.execute("PRAGMA table_info(movies)")).fetchall()}
+        movie_migrations = {
             "description": "ALTER TABLE movies ADD COLUMN description TEXT NOT NULL DEFAULT ''",
             "genre": "ALTER TABLE movies ADD COLUMN genre TEXT NOT NULL DEFAULT 'Boshqa'",
             "year": "ALTER TABLE movies ADD COLUMN year INTEGER",
@@ -141,22 +147,31 @@ class Database:
             "is_featured": "ALTER TABLE movies ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0",
             "video_url": "ALTER TABLE movies ADD COLUMN video_url TEXT NOT NULL DEFAULT ''",
         }
-        for column, statement in migrations.items():
-            if column not in existing_columns:
+        for column, statement in movie_migrations.items():
+            if column not in movie_columns:
                 await self.conn.execute(statement)
-        await self.conn.execute("CREATE INDEX IF NOT EXISTS idx_movies_genre ON movies(genre)")
         await self.conn.commit()
 
     async def run(self, sql: str, *args) -> int:
+        if self.backend == "postgres":
+            status = await self.conn.execute(self._pg_sql(sql), *args)
+            try:
+                return int(status.rsplit(" ", 1)[-1])
+            except (ValueError, IndexError):
+                return 0
         cursor = await self.conn.execute(sql, args)
         await self.conn.commit()
         return cursor.rowcount
 
     async def all(self, sql: str, *args):
+        if self.backend == "postgres":
+            return await self.conn.fetch(self._pg_sql(sql), *args)
         cursor = await self.conn.execute(sql, args)
         return await cursor.fetchall()
 
     async def one(self, sql: str, *args):
+        if self.backend == "postgres":
+            return await self.conn.fetchrow(self._pg_sql(sql), *args)
         rows = await self.all(sql, *args)
         return rows[0] if rows else None
 
@@ -164,7 +179,6 @@ class Database:
         if self.conn:
             await self.conn.close()
             self.conn = None
-
 
 db = Database()
 
@@ -342,7 +356,7 @@ async def show_stats(message: Message, state: FSMContext):
     movies, views = await db.one("SELECT COUNT(*), COALESCE(SUM(views), 0) FROM movies")
     today = (await db.one(
         "SELECT COUNT(*) FROM users "
-        "WHERE date(joined, '+5 hours') = date('now', '+5 hours')"
+        "WHERE (joined::timestamptz AT TIME ZONE 'Asia/Tashkent')::date = (now() AT TIME ZONE 'Asia/Tashkent')::date"
     ))[0]
     await message.answer(
         f"👥 Foydalanuvchilar: {users} (faol: {active})\n"
@@ -394,7 +408,7 @@ async def add_channel(message: Message, command: CommandObject, bot: Bot):
         return
 
     await db.run(
-        "INSERT OR REPLACE INTO channels(chat_id, title, url) VALUES(?, ?, ?)",
+        "INSERT INTO channels(chat_id, title, url) VALUES(?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title, url=excluded.url",
         chat.id, chat.title, url,
     )
     await message.answer(f"✅ Qo'shildi: {html.escape(chat.title or 'Kanal')}")
