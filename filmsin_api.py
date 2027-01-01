@@ -17,7 +17,7 @@ from aiohttp import web
 
 
 PUBLIC_FIELDS = {
-    "title", "description", "genre", "year", "duration", "poster_url",
+    "title", "description", "genre", "year", "duration", "poster_url", "video_url",
     "is_featured",
 }
 CODE_RE = re.compile(r"^[1-9][0-9]{2}$")
@@ -67,6 +67,7 @@ def _movie_json(row, bot_username: str) -> dict:
         "year": row["year"],
         "duration": row["duration"] or "",
         "poster_url": row["poster_url"] or "",
+        "video_url": row["video_url"] or "",
         "is_featured": bool(row["is_featured"]),
         "telegram_url": f"https://t.me/{bot_username}?start={code}" if bot_username else "",
     }
@@ -153,7 +154,7 @@ async def list_movies(request: web.Request) -> web.Response:
     total_row = await db.one("SELECT COUNT(*) AS total FROM movies" + where, *params)
     rows = await db.all(
         "SELECT code, title, kind, views, description, genre, year, duration, "
-        "poster_url, is_featured FROM movies" + where +
+        "poster_url, is_featured, video_url FROM movies" + where +
         " ORDER BY is_featured DESC, views DESC, code DESC LIMIT ? OFFSET ?",
         *params, limit, offset,
     )
@@ -182,7 +183,7 @@ async def get_movie(request: web.Request) -> web.Response:
 
     row = await request.app["database"].one(
         "SELECT code, title, kind, views, description, genre, year, duration, "
-        "poster_url, is_featured FROM movies WHERE code=?",
+        "poster_url, is_featured, video_url FROM movies WHERE code=?",
         int(raw_code),
     )
     if not row:
@@ -318,7 +319,7 @@ async def update_movie_metadata(request: web.Request) -> web.Response:
     if not updates:
         raise web.HTTPBadRequest(text="Yangilash uchun ruxsat etilgan maydon topilmadi")
 
-    for key in ("title", "description", "genre", "duration", "poster_url"):
+    for key in ("title", "description", "genre", "duration", "poster_url", "video_url"):
         if key in updates and not isinstance(updates[key], str):
             raise web.HTTPBadRequest(text=f"{key} matn bo'lishi kerak")
 
@@ -336,6 +337,10 @@ async def update_movie_metadata(request: web.Request) -> web.Response:
         updates["poster_url"] = updates["poster_url"].strip()[:1000]
         if updates["poster_url"] and not updates["poster_url"].startswith(("https://", "http://")):
             raise web.HTTPBadRequest(text="poster_url http:// yoki https:// bilan boshlanishi kerak")
+    if "video_url" in updates:
+        updates["video_url"] = updates["video_url"].strip()[:2000]
+        if updates["video_url"] and not updates["video_url"].startswith(("https://", "http://")):
+            raise web.HTTPBadRequest(text="video_url http:// yoki https:// bilan boshlanishi kerak")
     if "year" in updates:
         value = updates["year"]
         if value in ("", None):
