@@ -16,6 +16,6 @@ jobs:
         with:
           node-version: '22'
       - name: Check Python syntax
-        run: python -m py_compile bot.py filmsin_api.py
+        run: python -m py_compile bot.py filmsin_api.py migrate_sqlite_to_supabase.py
       - name: Check frontend JavaScript syntax
         run: node --check web/app.js
