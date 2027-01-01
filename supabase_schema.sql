@@ -26,6 +26,7 @@ create table if not exists public.movies (
   year integer,
   duration text not null default '',
   poster_url text not null default '',
+  poster_file_id text not null default '',
   is_featured smallint not null default 0,
   video_url text not null default ''
 );
@@ -46,6 +47,8 @@ create table if not exists public.watch_history (
   movie_code integer not null references public.movies(code) on delete cascade,
   watched_at timestamptz not null default now()
 );
+alter table public.movies add column if not exists poster_file_id text not null default '';
+
 create index if not exists idx_movies_norm on public.movies(norm);
 create index if not exists idx_movies_views on public.movies(views desc);
 create index if not exists idx_movies_genre on public.movies(genre);
