@@ -76,6 +76,7 @@ create table if not exists public.web_phone_challenges (
   consumed_at timestamptz,
   created_at timestamptz not null default now()
 );
+alter table public.web_phone_challenges alter column user_id drop not null;
 create index if not exists idx_web_phone_challenges_user on public.web_phone_challenges(user_id);
 alter table public.web_phone_challenges enable row level security;
 
