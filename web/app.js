@@ -454,30 +454,29 @@
     host.hidden = false;
     $("#profileDetails").hidden = true;
     if (state.sessionToken) { syncProfileData(); return; }
-    $("#profileHint").textContent = "Telefon raqamingizni kiriting. Botga o'tib, aynan shu raqamli Telegram akkauntingizdan kontakt yuboring. Shundan keyin profilingiz yaratiladi.";
-    host.innerHTML = '<form class="phone-login-form" id="phoneLoginForm"><label for="phoneLoginInput">Telefon raqami</label><input id="phoneLoginInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="+998 90 123 45 67" required><button class="btn btn-gold" type="submit">Telegram orqali tasdiqlash ↗</button><p>Masalan: +998 90 123 45 67. Telegram kontakt yuborilgandan keyin profilingiz saqlanadi.</p></form>';
-    $("#phoneLoginForm").addEventListener("submit", startPhoneVerification);
+    $("#profileHint").textContent = "Profilingizni Telegram akkauntingiz bilan bog‘lash uchun kontaktni bot orqali bir marta ulashing.";
+    host.innerHTML = '<div class="phone-verification-pending"><strong>Telegram orqali profilni saqlash</strong><p>Telefon raqamingizni saytga yozishingiz shart emas. Bot ochilgach, “Kontaktni ulashish” tugmasini bosing. Profilingiz keyingi tashriflarda ham saqlanadi.</p><button class="btn btn-gold" id="shareTelegramContact" type="button">📱 Telegram kontaktini ulashish ↗</button></div>';
+    $("#shareTelegramContact").addEventListener("click", startPhoneVerification);
   }
 
   async function startPhoneVerification(event) {
     event.preventDefault();
     const host = $("#telegramLogin");
-    const phone = $("#phoneLoginInput").value.trim();
-    const button = event.submitter;
+    const button = event.currentTarget?.tagName === "BUTTON" ? event.currentTarget : event.submitter;
     if (button) { button.disabled = true; button.textContent = "Tekshirilmoqda..."; }
     try {
       const response = await fetch(apiUrl("/api/auth/phone-start"), {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({ phone })
+        body: JSON.stringify({})
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || data.error || "Tasdiqlashni boshlashda xatolik.");
-      host.innerHTML = '<div class="phone-verification-pending"><strong>Telegram orqali ro‘yxatdan o‘ting</strong><p>Botni oching va telefon raqamingizni Telegram tugmasi orqali yuboring. Profil faqat kontakt yuborilgandan keyin yaratiladi.</p><a class="btn btn-gold" href="' + escapeHTML(data.bot_url) + '" target="_blank" rel="noopener">Telegram botni ochish ↗</a><small>Havola 5 daqiqa amal qiladi. Tasdiqlangach profilingiz avtomatik ochiladi.</small></div>';
+      host.innerHTML = '<div class="phone-verification-pending"><strong>Telegram orqali davom eting</strong><p>Bot ochilgach, “Kontaktni ulashish” tugmasini bosing. Kontakt tasdiqlangach profilingiz avtomatik saqlanadi.</p><a class="btn btn-gold" href="' + escapeHTML(data.bot_url) + '" target="_blank" rel="noopener">Telegram botni ochish ↗</a><small>Havola 5 daqiqa amal qiladi. Profilingiz keyingi tashriflarda ham eslab qolinadi.</small></div>';
       pollPhoneVerification(data.token);
     } catch (error) {
       showToast(error.message || "Tasdiqlashda xatolik yuz berdi.");
-      if (button) { button.disabled = false; button.textContent = "Telegram orqali tasdiqlash ↗"; }
+      if (button) { button.disabled = false; button.textContent = "📱 Telegram kontaktini ulashish ↗"; }
     }
   }
 
