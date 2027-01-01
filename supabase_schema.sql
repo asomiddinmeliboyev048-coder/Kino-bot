@@ -53,6 +53,17 @@ create index if not exists idx_users_active on public.users(active);
 create index if not exists idx_saved_movies_user_created on public.saved_movies(user_id, created_at desc);
 create index if not exists idx_watch_history_user_watched on public.watch_history(user_id, watched_at desc);
 
+-- Short-lived, one-time links issued by the Telegram bot after contact verification.
+create table if not exists public.web_login_tokens (
+  token_hash text primary key,
+  user_id bigint not null references public.users(id) on delete cascade,
+  expires_at double precision not null,
+  consumed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_web_login_tokens_user on public.web_login_tokens(user_id);
+alter table public.web_login_tokens enable row level security;
+
 -- This database is accessed only by the trusted Render backend using its server-side
 -- PostgreSQL connection string. Do not expose DATABASE_URL in frontend config.
 alter table public.users enable row level security;
