@@ -258,7 +258,7 @@ async def latest_movie(request: web.Request) -> web.Response:
         return web.json_response({"movie": None})
     username = await _bot_username(request)
     movie = _movie_json(row, username)
-    if movie["poster_file_id"]:
+    if row["poster_file_id"]:
         movie["poster_url"] = f"{request.scheme}://{request.host}/api/movies/{movie['code']}/poster-image"
     elif not movie["poster_url"]:
         movie["poster_url"] = await _auto_poster(request, row)
