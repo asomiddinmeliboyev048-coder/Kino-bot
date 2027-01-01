@@ -115,6 +115,12 @@ class Database:
                 expires_at REAL NOT NULL, consumed_at TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS web_phone_challenges(
+                token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+                phone_digits TEXT NOT NULL, expires_at REAL NOT NULL,
+                verified_at TEXT, consumed_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
             CREATE TABLE IF NOT EXISTS saved_movies(
                 user_id INTEGER NOT NULL, movie_code INTEGER NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -207,6 +213,10 @@ def translated(language: str, uz: str, ru: str, en: str) -> str:
 def normalize(value: str) -> str:
     table = str.maketrans({"ʻ": "'", "ʼ": "'", "’": "'", "‘": "'"})
     return value.casefold().translate(table)
+
+
+def phone_digits(value: str) -> str:
+    return re.sub(r"\\D", "", str(value or ""))
 
 
 def is_movie_code(value: str) -> bool:
@@ -692,6 +702,26 @@ async def complete_registration(message: Message, state: FSMContext, bot: Bot):
         language = await user_language(message.from_user.id)
         await message.answer(translated(language, "Iltimos, faqat o'zingizning Telegram kontaktingizni yuboring.", "Отправьте только свой контакт Telegram.", "Please share only your own Telegram contact."))
         return
+    registration_data = await state.get_data()
+    challenge_hash = registration_data.get("web_phone_challenge_hash")
+    if challenge_hash:
+        challenge = await db.one(
+            "SELECT user_id, phone_digits, expires_at, verified_at FROM web_phone_challenges WHERE token_hash=?",
+            challenge_hash,
+        )
+        if (not challenge or challenge["verified_at"] or float(challenge["expires_at"]) <= time.time()
+                or int(challenge["user_id"]) != message.from_user.id
+                or phone_digits(contact.phone_number) != challenge["phone_digits"]):
+            await message.answer("❌ Telefon raqami yoki Telegram akkaunti mos kelmadi. Saytdagi raqam bilan aynan shu akkauntning o'z kontaktini yuboring.")
+            return
+        await db.run(
+            "UPDATE web_phone_challenges SET verified_at=CURRENT_TIMESTAMP "
+            "WHERE token_hash=? AND verified_at IS NULL AND expires_at>?",
+            challenge_hash, time.time(),
+        )
+        await state.clear()
+        await message.answer("✅ Telegram akkauntingiz tasdiqlandi! FilmsIn saytiga qayting — profilingiz avtomatik ochiladi.", reply_markup=menu(message.from_user.id))
+        return
     user = message.from_user
     row = await db.one("SELECT language FROM users WHERE id=?", user.id)
     language = (row["language"] if row else "") or "uz"
@@ -747,6 +777,26 @@ async def start_command(
 ):
     await state.clear()
     argument = command.args or ""
+    if argument.startswith("verify_"):
+        raw_challenge = argument[len("verify_"):]
+        challenge_hash = hashlib.sha256(raw_challenge.encode()).hexdigest()
+        challenge = await db.one(
+            "SELECT user_id, expires_at, verified_at FROM web_phone_challenges WHERE token_hash=?",
+            challenge_hash,
+        )
+        if not challenge or challenge["verified_at"] or float(challenge["expires_at"]) <= time.time():
+            await message.answer("❌ Tasdiqlash havolasi eskirgan. FilmsIn saytida qaytadan urinib ko'ring.")
+            return
+        await state.set_state(Registration.phone)
+        await state.update_data(web_phone_challenge_hash=challenge_hash)
+        await message.answer(
+            "🔐 Saytdagi profilingizni tasdiqlash uchun shu Telegram akkauntining telefon kontaktini yuboring.",
+            reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text="📱 Telefon raqamimni tasdiqlash", request_contact=True)]],
+                resize_keyboard=True, one_time_keyboard=True,
+            ),
+        )
+        return
     code = int(argument) if is_movie_code(argument) else 0
     existing = await db.one("SELECT registered, language FROM users WHERE id=?", message.from_user.id)
     if not existing or not existing["registered"]:
