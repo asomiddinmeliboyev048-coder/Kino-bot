@@ -153,7 +153,8 @@
       renderMovies();
       $("#catalogCount").textContent = state.total + " ta film";
       $("#loadMore").hidden = !state.hasMore || state.savedOnly;
-      updateHero();
+      const latestResult = await api("/api/movies/latest").catch(() => ({ movie: null }));
+      updateHero(latestResult.movie);
     } catch (error) {
       console.error("FilmsIn catalog API:", error);
       if (!state.movies.length) {
@@ -229,17 +230,17 @@
     });
   }
 
-  function updateHero() {
-    const featured = state.movies.find(movie => movie.is_featured) || state.movies[0];
+  function updateHero(latestMovie) {
+    const featured = latestMovie || state.movies.find(movie => movie.is_featured) || state.movies[0];
     if (!featured) return;
     $("#heroTitle").innerHTML = escapeHTML(featured.title) + '<br><em>FilmsIn tanlovi.</em>';
     $("#heroDescription").textContent = featured.description || "Ushbu filmni FilmsIn katalogidan toping va Telegram bot orqali tomosha qilishni boshlang.";
     $("#heroMeta").innerHTML = '<span>★ FILMSIN TAVSIYASI</span><span>•</span><span>' +
       escapeHTML(featured.year || "KINO") + '</span><span>•</span><span>' +
       escapeHTML(featured.genre || "KATALOG") + '</span>';
-    if (featured.poster_url) {
-      $("#heroBackdrop").style.backgroundImage = 'url("' + featured.poster_url.replace(/["\\]/g, "") + '")';
-    }
+    $("#heroBackdrop").style.backgroundImage = featured.poster_url
+      ? 'url("' + featured.poster_url.replace(/["\\]/g, "") + '")'
+      : "linear-gradient(110deg,#11151d,#252a33 50%,#090a0d)";
     $("#heroInfo").onclick = () => openMovie(featured.code);
   }
 
@@ -269,24 +270,6 @@
       '<span' + (i === 0 ? ' class="gold"' : '') + '>' + escapeHTML(item) + '</span>'
     ).join("");
     $("#detailDescription").textContent = movie.description || "Ushbu film haqida tavsif hozircha kiritilmagan.";
-    const player = $("#detailVideo");
-    const streamFrame = $("#detailStream");
-    player.pause();
-    player.removeAttribute("src");
-    player.hidden = true;
-    streamFrame.hidden = true;
-    streamFrame.removeAttribute("src");
-    const videoValue = String(movie.video_url || "").trim();
-    const streamMatch = videoValue.match(/(?:iframe\.videodelivery\.net|customer-[a-z0-9-]+\.cloudflarestream\.com)\/([a-z0-9_-]{32})/i);
-    const streamUid = streamMatch ? streamMatch[1] : (/^[a-z0-9_-]{32}$/i.test(videoValue) ? videoValue : "");
-    if (streamUid) {
-      streamFrame.src = "https://iframe.videodelivery.net/" + encodeURIComponent(streamUid);
-      streamFrame.hidden = false;
-    } else if (videoValue) {
-      player.src = videoValue;
-      player.hidden = false;
-      player.load();
-    }
     const botUrl = movie.telegram_url || (BOT_USERNAME
       ? "https://t.me/" + BOT_USERNAME + "?start=" + movie.code
       : "");
@@ -305,8 +288,6 @@
   }
 
   function closeModal() {
-    const player = $("#detailVideo");
-    if (player) { player.pause(); player.removeAttribute("src"); }
     $("#movieModal").classList.remove("open");
     $("#movieModal").setAttribute("aria-hidden", "true");
     document.body.style.overflow = "";
@@ -408,13 +389,6 @@
     if (event.target.closest("[data-close-modal]")) closeModal();
   });
 
-  $("#detailVideo").addEventListener("play", () => {
-    if (state.sessionToken && state.selected) fetch(apiUrl("/api/me/history"), { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken }, body: JSON.stringify({ code: state.selected.code }) }).catch(() => {});
-  });
-  $("#detailVideo").addEventListener("error", () => {
-    if (state.selected && state.selected.video_url) showToast("Video ochilmadi. Havola to'g'ridan-to'g'ri MP4 bo'lishi va server video faylga ruxsat berishi kerak.");
-  });
-
   $("#searchButton").addEventListener("click", performSearch);
   $("#searchInput").addEventListener("keydown", event => {
     if (event.key === "Enter") performSearch();
@@ -429,6 +403,8 @@
     if ($("#searchSection").classList.contains("open")) closeSearchPanel();
     else openSearchPanel();
   });
+  let phoneVerificationTimer = null;
+
   function openProfile() {
     const panel = $("#profilePanel");
     panel.classList.add("open");
@@ -438,45 +414,57 @@
     host.hidden = false;
     $("#profileDetails").hidden = true;
     if (state.sessionToken) { syncProfileData(); return; }
-    if (!BOT_USERNAME) {
-      $("#profileHint").textContent = "Bot username konfiguratsiyada topilmadi.";
-      return;
-    }
-    const script = document.createElement("script");
-    script.async = true;
-    script.src = "https://telegram.org/js/telegram-widget.js?22";
-    script.setAttribute("data-telegram-login", BOT_USERNAME);
-    script.setAttribute("data-size", "large");
-    script.setAttribute("data-radius", "8");
-    script.setAttribute("data-request-access", "write");
-    script.setAttribute("data-onauth", "onFilmsInTelegramAuth(user)");
-    host.appendChild(script);
+    $("#profileHint").textContent = "Telegramda ro'yxatdan o'tgan telefon raqamingizni kiriting. Tasdiqlash aynan o'sha Telegram akkauntida amalga oshadi.";
+    host.innerHTML = '<form class="phone-login-form" id="phoneLoginForm"><label for="phoneLoginInput">Telefon raqami</label><input id="phoneLoginInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="+998 90 123 45 67" required><button class="btn btn-gold" type="submit">Telegram orqali tasdiqlash ↗</button><p>Raqamingiz botdagi tasdiqlangan raqam bilan mos bo‘lishi kerak.</p></form>';
+    $("#phoneLoginForm").addEventListener("submit", startPhoneVerification);
   }
 
-  window.onFilmsInTelegramAuth = async (telegramUser) => {
+  async function startPhoneVerification(event) {
+    event.preventDefault();
+    const host = $("#telegramLogin");
+    const phone = $("#phoneLoginInput").value.trim();
+    const button = event.submitter;
+    if (button) { button.disabled = true; button.textContent = "Tekshirilmoqda..."; }
     try {
-      const response = await fetch(apiUrl("/api/auth/telegram"), {
+      const response = await fetch(apiUrl("/api/auth/phone-start"), {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify(telegramUser)
+        body: JSON.stringify({ phone })
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || data.error || "Telegram profilingiz topilmadi. Avval botda ro'yxatdan o'ting.");
-      state.sessionToken = data.session_token || "";
-      if (state.sessionToken) sessionStorage.setItem("filmsin:session", state.sessionToken);
-      const user = data.user;
-      const headers = { "Authorization": "Bearer " + state.sessionToken };
-      const saved = await fetch(apiUrl("/api/me/saved"), { headers }).then(r => r.json()).catch(() => ({ items: [] }));
-      const history = await fetch(apiUrl("/api/me/history"), { headers }).then(r => r.json()).catch(() => ({ items: [] }));
-      state.history = Array.isArray(history.items) ? history.items : [];
-      state.saved = [...new Set([...state.saved, ...(Array.isArray(saved.items) ? saved.items : [])])];
-      saveSaved();
-      showProfileDetails(user);
-      renderMovies();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || data.error || "Tasdiqlashni boshlashda xatolik.");
+      host.innerHTML = '<div class="phone-verification-pending"><strong>Telegramda tasdiqlang</strong><p>Quyidagi tugmani bosing, bot ochilgach telefon raqamingizni Telegram tugmasi orqali yuboring.</p><a class="btn btn-gold" href="' + escapeHTML(data.bot_url) + '" target="_blank" rel="noopener">Telegram botni ochish ↗</a><small>Havola 5 daqiqa amal qiladi. Tasdiqlangach profilingiz avtomatik ochiladi.</small></div>';
+      pollPhoneVerification(data.token);
     } catch (error) {
-      showToast(error.message || "Kirishda xatolik yuz berdi.");
+      showToast(error.message || "Tasdiqlashda xatolik yuz berdi.");
+      if (button) { button.disabled = false; button.textContent = "Telegram orqali tasdiqlash ↗"; }
     }
-  };
+  }
+
+  function pollPhoneVerification(token) {
+    if (phoneVerificationTimer) clearTimeout(phoneVerificationTimer);
+    const check = async () => {
+      try {
+        const response = await fetch(apiUrl("/api/auth/phone-status?token=" + encodeURIComponent(token)), {
+          headers: { "Accept": "application/json" }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || data.error || "Tasdiqlash muddati tugadi. Qaytadan urinib ko‘ring.");
+        if (data.status === "verified") {
+          state.sessionToken = data.session_token || "";
+          if (!state.sessionToken) throw new Error("Sayt sessiyasi yaratilmadi.");
+          sessionStorage.setItem("filmsin:session", state.sessionToken);
+          await syncProfileData();
+          if (state.sessionToken) showToast("Telegram profilingiz tasdiqlandi va saytga ulandi.");
+          return;
+        }
+        phoneVerificationTimer = setTimeout(check, 2000);
+      } catch (error) {
+        showToast(error.message || "Tasdiqlash holatini tekshirib bo‘lmadi.");
+      }
+    };
+    phoneVerificationTimer = setTimeout(check, 1800);
+  }
 
   document.addEventListener("change", async event => {
     if (event.target.id !== "profileLanguage" || !state.sessionToken) return;

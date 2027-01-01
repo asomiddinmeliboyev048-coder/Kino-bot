@@ -50,8 +50,6 @@ DB_PATH = os.getenv("DB_PATH", "data/kino.db")
 Path(DB_PATH).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
 PORT = int(os.getenv("PORT", "10000"))
 FRONTEND_URL = os.getenv("FRONTEND_URL", "https://filmsin.vercel.app").strip().rstrip("/")
-CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
-CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 
 TOP = "🔥 Top 10"
 ADD = "➕ Kino qo'shish"
@@ -109,12 +107,18 @@ class Database:
                 title TEXT NOT NULL, norm TEXT NOT NULL, views INTEGER DEFAULT 0,
                 description TEXT NOT NULL DEFAULT '', genre TEXT NOT NULL DEFAULT 'Boshqa',
                 year INTEGER, duration TEXT NOT NULL DEFAULT '', poster_url TEXT NOT NULL DEFAULT '',
-                is_featured INTEGER NOT NULL DEFAULT 0, video_url TEXT NOT NULL DEFAULT ''
+                poster_file_id TEXT NOT NULL DEFAULT '', is_featured INTEGER NOT NULL DEFAULT 0, video_url TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS channels(chat_id INTEGER PRIMARY KEY, title TEXT, url TEXT);
             CREATE TABLE IF NOT EXISTS web_login_tokens(
                 token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
                 expires_at REAL NOT NULL, consumed_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS web_phone_challenges(
+                token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+                phone_digits TEXT NOT NULL, expires_at REAL NOT NULL,
+                verified_at TEXT, consumed_at TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             CREATE TABLE IF NOT EXISTS saved_movies(
@@ -156,6 +160,7 @@ class Database:
             "year": "ALTER TABLE movies ADD COLUMN year INTEGER",
             "duration": "ALTER TABLE movies ADD COLUMN duration TEXT NOT NULL DEFAULT ''",
             "poster_url": "ALTER TABLE movies ADD COLUMN poster_url TEXT NOT NULL DEFAULT ''",
+            "poster_file_id": "ALTER TABLE movies ADD COLUMN poster_file_id TEXT NOT NULL DEFAULT ''",
             "is_featured": "ALTER TABLE movies ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0",
             "video_url": "ALTER TABLE movies ADD COLUMN video_url TEXT NOT NULL DEFAULT ''",
         }
@@ -208,6 +213,10 @@ def translated(language: str, uz: str, ru: str, en: str) -> str:
 def normalize(value: str) -> str:
     table = str.maketrans({"ʻ": "'", "ʼ": "'", "’": "'", "‘": "'"})
     return value.casefold().translate(table)
+
+
+def phone_digits(value: str) -> str:
+    return re.sub(r"\D", "", str(value or ""))
 
 
 def is_movie_code(value: str) -> bool:
@@ -557,24 +566,24 @@ async def receive_movie_year(message: Message, state: FSMContext):
 async def skip_movie_duration(message: Message, state: FSMContext):
     await state.update_data(duration="")
     await state.set_state(AddMovie.poster)
-    await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
+    await message.answer("🖼 Kino posterini rasm sifatida yuboring yoki rasm URL manzilini kiriting. O'tkazish: /skip")
 
 
 @admin.message(AddMovie.duration, F.text)
 async def receive_movie_duration(message: Message, state: FSMContext):
     await state.update_data(duration=message.text.strip()[:40])
     await state.set_state(AddMovie.poster)
-    await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
+    await message.answer("🖼 Kino posterini rasm sifatida yuboring yoki rasm URL manzilini kiriting. O'tkazish: /skip")
 
 
-async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = "", video_url: str = ""):
+async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = "", poster_file_id: str = ""):
     data = await state.get_data()
     await db.run(
-        "INSERT INTO movies(code, file_id, kind, title, norm, description, genre, year, duration, poster_url, video_url) "
+        "INSERT INTO movies(code, file_id, kind, title, norm, description, genre, year, duration, poster_url, poster_file_id) "
         "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         data["code"], data["file_id"], data["kind"], data["title"], normalize(data["title"]),
         data.get("description", ""), data.get("genre", "Boshqa"), data.get("year"),
-        data.get("duration", ""), poster_url, video_url,
+        data.get("duration", ""), poster_url, poster_file_id,
     )
     await state.clear()
     username = (await bot.me()).username
@@ -588,77 +597,24 @@ async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, p
 
 
 @admin.message(AddMovie.poster, Command("skip"))
-async def skip_movie_poster(message: Message, state: FSMContext):
-    await state.update_data(poster_url="")
-    await state.set_state(AddMovie.stream)
-    await message.answer("🌐 Saytda ko'rish uchun to'g'ridan-to'g'ri MP4 URL yoki Cloudflare Stream video ID/havolasini yuboring. /skip — o'tkazish.")
+async def skip_movie_poster(message: Message, state: FSMContext, bot: Bot):
+    await finish_movie_creation(message, state, bot)
+
+
+@admin.message(AddMovie.poster, F.photo)
+async def receive_movie_poster_photo(message: Message, state: FSMContext, bot: Bot):
+    photo = message.photo[-1]
+    await finish_movie_creation(message, state, bot, poster_file_id=photo.file_id)
 
 
 @admin.message(AddMovie.poster, F.text)
-async def receive_movie_poster(message: Message, state: FSMContext):
+async def receive_movie_poster(message: Message, state: FSMContext, bot: Bot):
     url = message.text.strip()
     if not url.startswith(("https://", "http://")):
-        await message.answer("Poster uchun to'liq http:// yoki https:// URL yuboring yoki /skip yozing.")
+        await message.answer("Poster uchun rasm yuboring yoki to'g'ridan-to'g'ri https:// URL kiriting. /skip — o'tkazish.")
         return
-    await state.update_data(poster_url=url[:1000])
-    await state.set_state(AddMovie.stream)
-    await message.answer("🌐 Saytda ko'rish uchun to'g'ridan-to'g'ri MP4 URL yoki Cloudflare Stream video ID/havolasini yuboring. /skip — o'tkazish.")
+    await finish_movie_creation(message, state, bot, poster_url=url[:1000])
 
-
-def cloudflare_stream_uid(value: str) -> str:
-    value = value.strip()
-    if re.fullmatch(r"[A-Za-z0-9_-]{32}", value):
-        return value
-    match = re.search(
-        r"(?:iframe\.videodelivery\.net|customer-[A-Za-z0-9-]+\.cloudflarestream\.com)/([A-Za-z0-9_-]{32})",
-        value,
-        re.IGNORECASE,
-    )
-    return match.group(1) if match else ""
-
-
-async def import_video_to_cloudflare(url: str, title: str) -> tuple[str, str]:
-    """Import a public video URL into Cloudflare Stream when credentials are configured."""
-    existing_uid = cloudflare_stream_uid(url)
-    if existing_uid:
-        return existing_uid, "Cloudflare Stream video ID qabul qilindi."
-    if not (CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID):
-        return url, "Cloudflare import sozlanmagan; video MP4 havolasi sifatida saqlandi."
-    import aiohttp
-    endpoint = f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/stream/copy"
-    headers = {"Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}", "Content-Type": "application/json"}
-    payload = {"url": url, "meta": {"name": title[:200]}, "requireSignedURLs": False}
-    try:
-        timeout = aiohttp.ClientTimeout(total=25)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(endpoint, headers=headers, json=payload) as response:
-                result = await response.json(content_type=None)
-                uid = (result.get("result") or {}).get("uid") if isinstance(result, dict) else None
-                if response.status in (200, 201) and uid:
-                    return str(uid), "Cloudflare Stream'ga import boshlandi. Video tayyor bo'lishi uchun biroz vaqt kerak bo'lishi mumkin."
-                logging.error("Cloudflare Stream import failed: status=%s response=%s", response.status, result)
-                return url, "Cloudflare import muvaffaqiyatsiz bo'ldi; MP4 havola saqlandi. URL ochiq va to'g'ridan-to'g'ri MP4 ekanini tekshiring."
-    except Exception:
-        logging.exception("Cloudflare Stream import request failed")
-        return url, "Cloudflare bilan ulanishda xatolik; MP4 havola saqlandi."
-
-
-@admin.message(AddMovie.stream, Command("skip"))
-async def skip_movie_stream(message: Message, state: FSMContext, bot: Bot):
-    data = await state.get_data()
-    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), "")
-
-
-@admin.message(AddMovie.stream, F.text)
-async def receive_movie_stream(message: Message, state: FSMContext, bot: Bot):
-    url = message.text.strip()
-    if not url.startswith(("https://", "http://")) and not cloudflare_stream_uid(url):
-        await message.answer("To'g'ridan-to'g'ri MP4 URL yoki Cloudflare Stream video ID yuboring. Yoki /skip yozing.")
-        return
-    data = await state.get_data()
-    video_ref, stream_note = await import_video_to_cloudflare(url, data.get("title", "FilmsIn video"))
-    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), video_ref[:2000])
-    await message.answer(stream_note)
 
 @admin.message(DeleteMovie.code, F.text)
 async def delete_movie_finish(message: Message, state: FSMContext):
@@ -746,6 +702,26 @@ async def complete_registration(message: Message, state: FSMContext, bot: Bot):
         language = await user_language(message.from_user.id)
         await message.answer(translated(language, "Iltimos, faqat o'zingizning Telegram kontaktingizni yuboring.", "Отправьте только свой контакт Telegram.", "Please share only your own Telegram contact."))
         return
+    registration_data = await state.get_data()
+    challenge_hash = registration_data.get("web_phone_challenge_hash")
+    if challenge_hash:
+        challenge = await db.one(
+            "SELECT user_id, phone_digits, expires_at, verified_at FROM web_phone_challenges WHERE token_hash=?",
+            challenge_hash,
+        )
+        if (not challenge or challenge["verified_at"] or float(challenge["expires_at"]) <= time.time()
+                or int(challenge["user_id"]) != message.from_user.id
+                or phone_digits(contact.phone_number) != challenge["phone_digits"]):
+            await message.answer("❌ Telefon raqami yoki Telegram akkaunti mos kelmadi. Saytdagi raqam bilan aynan shu akkauntning o'z kontaktini yuboring.")
+            return
+        await db.run(
+            "UPDATE web_phone_challenges SET verified_at=CURRENT_TIMESTAMP "
+            "WHERE token_hash=? AND verified_at IS NULL AND expires_at>?",
+            challenge_hash, time.time(),
+        )
+        await state.clear()
+        await message.answer("✅ Telegram akkauntingiz tasdiqlandi! FilmsIn saytiga qayting — profilingiz avtomatik ochiladi.", reply_markup=menu(message.from_user.id))
+        return
     user = message.from_user
     row = await db.one("SELECT language FROM users WHERE id=?", user.id)
     language = (row["language"] if row else "") or "uz"
@@ -801,6 +777,26 @@ async def start_command(
 ):
     await state.clear()
     argument = command.args or ""
+    if argument.startswith("verify_"):
+        raw_challenge = argument[len("verify_"):]
+        challenge_hash = hashlib.sha256(raw_challenge.encode()).hexdigest()
+        challenge = await db.one(
+            "SELECT user_id, expires_at, verified_at FROM web_phone_challenges WHERE token_hash=?",
+            challenge_hash,
+        )
+        if not challenge or challenge["verified_at"] or float(challenge["expires_at"]) <= time.time():
+            await message.answer("❌ Tasdiqlash havolasi eskirgan. FilmsIn saytida qaytadan urinib ko'ring.")
+            return
+        await state.set_state(Registration.phone)
+        await state.update_data(web_phone_challenge_hash=challenge_hash)
+        await message.answer(
+            "🔐 Saytdagi profilingizni tasdiqlash uchun shu Telegram akkauntining telefon kontaktini yuboring.",
+            reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text="📱 Telefon raqamimni tasdiqlash", request_contact=True)]],
+                resize_keyboard=True, one_time_keyboard=True,
+            ),
+        )
+        return
     code = int(argument) if is_movie_code(argument) else 0
     existing = await db.one("SELECT registered, language FROM users WHERE id=?", message.from_user.id)
     if not existing or not existing["registered"]:
