@@ -4,8 +4,11 @@ The API deliberately never returns Telegram file_id values or the bot token.
 Movie playback is initiated through the bot's deep link until a separate,
 size-aware streaming service is configured.
 """
+import hashlib
 import hmac
+import json
 import logging
+import time
 import os
 import re
 
@@ -226,11 +229,44 @@ async def update_movie_metadata(request: web.Request) -> web.Response:
 def setup_api_routes(app: web.Application, database, bot) -> None:
     app["database"] = database
     app["bot"] = bot
-    app.router.add_get("/api/health", api_health)
+    app.router.add_get("/api/health", api_health)\n    app.router.add_post("/api/auth/telegram", telegram_auth)
     app.router.add_get("/api/movies", list_movies)
     app.router.add_get("/api/movies/{code}", get_movie)
     app.router.add_get("/api/genres", list_genres)
     app.router.add_patch("/api/admin/movies/{code}", update_movie_metadata)
+
+
+async def telegram_auth(request: web.Request) -> web.Response:
+    """Verify Telegram Login Widget payload before returning the linked profile."""
+    try:
+        payload = await request.json()
+    except Exception:
+        raise web.HTTPBadRequest(text="JSON yuborilishi kerak")
+    if not isinstance(payload, dict) or not payload.get("hash") or not payload.get("id"):
+        raise web.HTTPBadRequest(text="Telegram autentifikatsiya ma'lumoti yetarli emas")
+    supplied_hash = str(payload.get("hash", ""))
+    check = "\\n".join(f"{key}={payload[key]}" for key in sorted(payload) if key != "hash")
+    token = os.getenv("BOT_TOKEN", "").strip()
+    if not token:
+        raise web.HTTPServiceUnavailable(text="Telegram autentifikatsiyasi sozlanmagan")
+    secret = hashlib.sha256(token.encode()).digest()
+    expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(supplied_hash, expected):
+        raise web.HTTPUnauthorized(text="Telegram imzosi noto'g'ri")
+    try:
+        auth_date = int(payload.get("auth_date", 0))
+        user_id = int(payload["id"])
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="Telegram ma'lumoti noto'g'ri")
+    if auth_date > time.time() + 60 or time.time() - auth_date > 86400:
+        raise web.HTTPUnauthorized(text="Telegram login muddati tugagan. Qayta urinib ko'ring.")
+    row = await request.app["database"].one(
+        "SELECT id, name, username, first_name, last_name, phone, language, photo_file_id, registered "
+        "FROM users WHERE id=?", user_id,
+    )
+    if not row or not row["registered"]:
+        raise web.HTTPForbidden(text="Avval Telegram botida telefon raqamingizni yuborib ro'yxatdan o'ting")
+    return web.json_response({"user": dict(row)})
 
 
 async def api_health(request: web.Request) -> web.Response:
