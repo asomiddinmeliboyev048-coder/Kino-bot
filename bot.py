@@ -167,6 +167,16 @@ class Database:
 db = Database()
 
 
+async def user_language(user_id: int) -> str:
+    row = await db.one("SELECT language FROM users WHERE id=?", user_id)
+    value = row["language"] if row else "uz"
+    return value if value in {"uz", "ru", "en"} else "uz"
+
+
+def translated(language: str, uz: str, ru: str, en: str) -> str:
+    return {"uz": uz, "ru": ru, "en": en}.get(language, uz)
+
+
 def normalize(value: str) -> str:
     table = str.maketrans({"ʻ": "'", "ʼ": "'", "’": "'", "‘": "'"})
     return value.casefold().translate(table)
@@ -665,7 +675,8 @@ async def choose_language(callback: CallbackQuery, state: FSMContext):
 async def complete_registration(message: Message, state: FSMContext, bot: Bot):
     contact = message.contact
     if not contact or contact.user_id != message.from_user.id:
-        await message.answer("Iltimos, faqat o'zingizning Telegram kontaktingizni yuboring.")
+        language = await user_language(message.from_user.id)
+        await message.answer(translated(language, "Iltimos, faqat o'zingizning Telegram kontaktingizni yuboring.", "Отправьте только свой контакт Telegram.", "Please share only your own Telegram contact."))
         return
     user = message.from_user
     row = await db.one("SELECT language FROM users WHERE id=?", user.id)
@@ -694,7 +705,8 @@ async def complete_registration(message: Message, state: FSMContext, bot: Bot):
 
 @public.message(Registration.phone)
 async def require_contact(message: Message):
-    await message.answer("Iltimos, telefon raqamingizni pastdagi Telegram tugmasi orqali yuboring.")
+    language = await user_language(message.from_user.id)
+    await message.answer(translated(language, "Iltimos, telefon raqamingizni pastdagi Telegram tugmasi orqali yuboring.", "Отправьте свой номер телефона кнопкой Telegram ниже.", "Please share your phone number using the Telegram button below."))
 
 
 @public.message(CommandStart())
@@ -725,7 +737,7 @@ async def start_command(
         await send_movie(bot, message.chat.id, code)
     else:
         await message.answer(
-            "👋 Salom! Kino <b>kodini</b> yoki <b>nomini</b> yuboring.",
+            translated(await user_language(message.from_user.id), "👋 Salom! Kino <b>kodini</b> yoki <b>nomini</b> yuboring.", "👋 Привет! Отправьте <b>код</b> или <b>название</b> фильма.", "👋 Hello! Send a movie <b>code</b> or <b>title</b>."),
             reply_markup=menu(message.from_user.id),
         )
 
