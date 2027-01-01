@@ -121,7 +121,10 @@ async def _auto_poster(request: web.Request, row, force: bool = False) -> str:
         poster = "https://image.tmdb.org/t/p/w780" + match["poster_path"] if match else ""
         cache[code] = poster
         if poster:
-            await request.app["database"].run("UPDATE movies SET poster_url=? WHERE code=? AND COALESCE(poster_url, '')=''", poster, code)
+            if force:
+                await request.app["database"].run("UPDATE movies SET poster_url=? WHERE code=?", poster, code)
+            else:
+                await request.app["database"].run("UPDATE movies SET poster_url=? WHERE code=? AND COALESCE(poster_url, '')=''", poster, code)
         return poster
     except Exception:
         logging.exception("Automatic poster lookup failed for movie %s", code)
