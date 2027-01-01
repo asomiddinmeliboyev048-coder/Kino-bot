@@ -116,7 +116,7 @@ class Database:
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             CREATE TABLE IF NOT EXISTS web_phone_challenges(
-                token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+                token_hash TEXT PRIMARY KEY, user_id INTEGER,
                 phone_digits TEXT NOT NULL, expires_at REAL NOT NULL,
                 verified_at TEXT, consumed_at TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -710,17 +710,31 @@ async def complete_registration(message: Message, state: FSMContext, bot: Bot):
             challenge_hash,
         )
         if (not challenge or challenge["verified_at"] or float(challenge["expires_at"]) <= time.time()
-                or int(challenge["user_id"]) != message.from_user.id
+                or (challenge["user_id"] is not None and int(challenge["user_id"]) != message.from_user.id)
                 or phone_digits(contact.phone_number) != challenge["phone_digits"]):
-            await message.answer("❌ Telefon raqami yoki Telegram akkaunti mos kelmadi. Saytdagi raqam bilan aynan shu akkauntning o'z kontaktini yuboring.")
+            await message.answer("❌ Telefon raqami mos kelmadi. Saytdagi raqam bilan aynan shu Telegram akkauntining kontaktini yuboring.")
             return
+        user = message.from_user
+        existing = await db.one("SELECT language FROM users WHERE id=?", user.id)
+        language = (existing["language"] if existing else "") or "uz"
+        photos = await bot.get_user_profile_photos(user.id, limit=1)
+        photo_file_id = photos.photos[0][-1].file_id if photos.total_count and photos.photos else ""
         await db.run(
-            "UPDATE web_phone_challenges SET verified_at=CURRENT_TIMESTAMP "
+            "INSERT INTO users(id, name, language, phone, username, first_name, last_name, photo_file_id, registered, active) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, 1) ON CONFLICT(id) DO UPDATE SET "
+            "name=excluded.name, phone=excluded.phone, username=excluded.username, "
+            "first_name=excluded.first_name, last_name=excluded.last_name, "
+            "photo_file_id=excluded.photo_file_id, registered=1, active=1",
+            user.id, user.full_name, language, contact.phone_number, user.username or "",
+            user.first_name or "", user.last_name or "", photo_file_id,
+        )
+        await db.run(
+            "UPDATE web_phone_challenges SET user_id=?, verified_at=CURRENT_TIMESTAMP "
             "WHERE token_hash=? AND verified_at IS NULL AND expires_at>?",
-            challenge_hash, time.time(),
+            user.id, challenge_hash, time.time(),
         )
         await state.clear()
-        await message.answer("✅ Telegram akkauntingiz tasdiqlandi! FilmsIn saytiga qayting — profilingiz avtomatik ochiladi.", reply_markup=menu(message.from_user.id))
+        await message.answer("✅ Ro'yxatdan o'tdingiz! Telegram profilingiz FilmsIn saytida saqlandi va tasdiqlandi.", reply_markup=menu(user.id))
         return
     user = message.from_user
     row = await db.one("SELECT language FROM users WHERE id=?", user.id)
@@ -786,6 +800,22 @@ async def start_command(
         )
         if not challenge or challenge["verified_at"] or float(challenge["expires_at"]) <= time.time():
             await message.answer("❌ Tasdiqlash havolasi eskirgan. FilmsIn saytida qaytadan urinib ko'ring.")
+            return
+        user = message.from_user
+        await db.run(
+            "INSERT INTO users(id, name, language, username, first_name, last_name, active, registered) "
+            "VALUES(?, ?, 'uz', ?, ?, ?, 1, 0) ON CONFLICT(id) DO UPDATE SET "
+            "name=excluded.name, username=excluded.username, first_name=excluded.first_name, "
+            "last_name=excluded.last_name, active=1",
+            user.id, user.full_name, user.username or "", user.first_name or "", user.last_name or "",
+        )
+        bound = await db.run(
+            "UPDATE web_phone_challenges SET user_id=? WHERE token_hash=? AND (user_id IS NULL OR user_id=?) "
+            "AND verified_at IS NULL AND expires_at>?",
+            user.id, challenge_hash, user.id, time.time(),
+        )
+        if bound != 1:
+            await message.answer("❌ Bu tasdiqlash havolasi boshqa Telegram akkauntiga bog'langan yoki muddati tugagan.")
             return
         await state.set_state(Registration.phone)
         await state.update_data(web_phone_challenge_hash=challenge_hash)
