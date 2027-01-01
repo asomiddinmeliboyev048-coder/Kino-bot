@@ -492,7 +492,7 @@
         if (data.status === "verified") {
           state.sessionToken = data.session_token || "";
           if (!state.sessionToken) throw new Error("Sayt sessiyasi yaratilmadi.");
-          sessionStorage.setItem("filmsin:session", state.sessionToken);
+          localStorage.setItem("filmsin:session", state.sessionToken);
           await syncProfileData();
           if (state.sessionToken) showToast("Telegram profilingiz tasdiqlandi va saytga ulandi.");
           return;
