@@ -47,6 +47,8 @@
     $("#profileDetails").hidden = false;
     const avatar = user.avatar_url ? '<img src="' + escapeHTML(user.avatar_url) + '" alt="Profil rasmi">' : escapeHTML((user.first_name || user.name || "F").slice(0, 1).toUpperCase());
     $("#profileDetails").innerHTML = '<div class="profile-identity"><div class="profile-avatar">' + avatar + '</div><div><strong>' + escapeHTML(user.name || "FilmsIn foydalanuvchisi") + '</strong><small>@' + escapeHTML(user.username || "telegram") + '</small></div></div><dl><div><dt>Telefon</dt><dd>' + escapeHTML(user.phone || "—") + '</dd></div><div><dt>Til</dt><dd>' + escapeHTML(({uz:"O‘zbekcha",ru:"Русский",en:"English"})[user.language] || "O‘zbekcha") + '</dd></div><div><dt>Telegram ID</dt><dd>' + escapeHTML(user.id) + '</dd></div></dl><p class="profile-stats">Saqlangan kinolar: ' + state.saved.length + '</p>';
+    $("#profileDetails").insertAdjacentHTML("beforeend", '<label class="profile-language-label" for="profileLanguage">Sayt tili</label><select id="profileLanguage"><option value="uz">O‘zbekcha</option><option value="ru">Русский</option><option value="en">English</option></select>');
+    $("#profileLanguage").value = user.language || "uz";
   }
 
   async function syncProfileData() {
@@ -393,6 +395,19 @@
       showToast(error.message || "Kirishda xatolik yuz berdi.");
     }
   };
+
+  document.addEventListener("change", async event => {
+    if (event.target.id !== "profileLanguage" || !state.sessionToken) return;
+    try {
+      const response = await fetch(apiUrl("/api/me/language"), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken },
+        body: JSON.stringify({ language: event.target.value })
+      });
+      if (!response.ok) throw new Error("Tilni saqlab bo‘lmadi");
+      showToast("Til sozlamasi saqlandi.");
+    } catch (error) { showToast(error.message); }
+  });
 
   function closeProfile() {
     $("#profilePanel").classList.remove("open");
