@@ -246,8 +246,7 @@ async def current_user(request: web.Request) -> web.Response:
     )
     if not row:
         raise web.HTTPUnauthorized(text="Foydalanuvchi topilmadi")
-    profile = dict(row)\n    profile["avatar_url"] = str(payload.get("photo_url", ""))[:1000]\n    return web.json_response({"user": profile, "session_token": _make_session(user_id)})
-
+    return web.json_response({"user": dict(row)})
 
 async def saved_movies(request: web.Request) -> web.Response:
     user_id = _session_user_id(request)
@@ -260,7 +259,7 @@ async def saved_movies(request: web.Request) -> web.Response:
         codes = payload.get("codes", []) if isinstance(payload, dict) else []
         if not isinstance(codes, list) or len(codes) > 500:
             raise ValueError()
-        normalized = sorted({int(str(code)) for code in codes if re.fullmatch(r"\\d{3}", str(code))})
+        normalized = sorted({int(str(code)) for code in codes if re.fullmatch(r"\d{3}", str(code))})
     except Exception:
         raise web.HTTPBadRequest(text="Saqlangan kino kodlari noto'g'ri")
     await db.run("DELETE FROM saved_movies WHERE user_id=?", user_id)
@@ -370,12 +369,15 @@ async def update_movie_metadata(request: web.Request) -> web.Response:
 def setup_api_routes(app: web.Application, database, bot) -> None:
     app["database"] = database
     app["bot"] = bot
-    app.router.add_get("/api/health", api_health)\n    app.router.add_post("/api/auth/telegram", telegram_auth)\n    app.router.add_get("/api/me", current_user)\n    app.router.add_route("*", "/api/me/saved", saved_movies)\n    app.router.add_route("*", "/api/me/history", watch_history)
+    app.router.add_get("/api/health", api_health)
+    app.router.add_post("/api/auth/telegram", telegram_auth)
+    app.router.add_get("/api/me", current_user)
+    app.router.add_route("*", "/api/me/saved", saved_movies)
+    app.router.add_route("*", "/api/me/history", watch_history)
     app.router.add_get("/api/movies", list_movies)
     app.router.add_get("/api/movies/{code}", get_movie)
     app.router.add_get("/api/genres", list_genres)
     app.router.add_patch("/api/admin/movies/{code}", update_movie_metadata)
-
 
 async def telegram_auth(request: web.Request) -> web.Response:
     """Verify Telegram Login Widget payload before returning the linked profile."""
@@ -386,7 +388,7 @@ async def telegram_auth(request: web.Request) -> web.Response:
     if not isinstance(payload, dict) or not payload.get("hash") or not payload.get("id"):
         raise web.HTTPBadRequest(text="Telegram autentifikatsiya ma'lumoti yetarli emas")
     supplied_hash = str(payload.get("hash", ""))
-    check = "\\n".join(f"{key}={payload[key]}" for key in sorted(payload) if key != "hash")
+    check = "\n".join(f"{key}={payload[key]}" for key in sorted(payload) if key != "hash")
     token = os.getenv("BOT_TOKEN", "").strip()
     if not token:
         raise web.HTTPServiceUnavailable(text="Telegram autentifikatsiyasi sozlanmagan")
@@ -407,7 +409,9 @@ async def telegram_auth(request: web.Request) -> web.Response:
     )
     if not row or not row["registered"]:
         raise web.HTTPForbidden(text="Avval Telegram botida telefon raqamingizni yuborib ro'yxatdan o'ting")
-    return web.json_response({"user": dict(row)})
+    profile = dict(row)
+    profile["avatar_url"] = str(payload.get("photo_url", ""))[:1000]
+    return web.json_response({"user": profile, "session_token": _make_session(user_id)})
 
 
 async def api_health(request: web.Request) -> web.Response:
