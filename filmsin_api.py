@@ -86,16 +86,18 @@ async def _bot_username(request: web.Request) -> str:
         return ""
 
 
-async def _auto_poster(request: web.Request, row) -> str:
-    """Find a conservative exact-title poster match from TMDB and cache it in SQLite."""
+async def _auto_poster(request: web.Request, row, force: bool = False) -> str:
+    """Find a conservative exact-title poster match from TMDB and cache it in the database."""
     existing = str(row["poster_url"] or "").strip()
-    if existing:
+    if existing and not force:
         return existing
     api_key = os.getenv("TMDB_API_KEY", "").strip()
     if not api_key:
         return ""
     cache = request.app.setdefault("poster_cache", {})
     code = int(row["code"])
+    if force:
+        cache.pop(code, None)
     if code in cache:
         return cache[code]
     import aiohttp
@@ -174,6 +176,21 @@ async def list_movies(request: web.Request) -> web.Response:
             "has_more": offset + len(rows) < int(total_row["total"]),
         },
     })
+
+
+async def refresh_movie_poster(request: web.Request) -> web.Response:
+    raw_code = request.match_info["code"]
+    if not CODE_RE.fullmatch(raw_code):
+        raise web.HTTPBadRequest(text="Kino kodi 3 xonali bo'lishi kerak")
+    row = await request.app["database"].one(
+        "SELECT code, title, year, poster_url FROM movies WHERE code=?", int(raw_code),
+    )
+    if not row:
+        raise web.HTTPNotFound(text="Kino topilmadi")
+    poster = await _auto_poster(request, row, force=True)
+    if not poster:
+        raise web.HTTPNotFound(text="TMDB'dan mos poster topilmadi")
+    raise web.HTTPFound(location=poster)
 
 
 async def get_movie(request: web.Request) -> web.Response:
@@ -393,6 +410,7 @@ def setup_api_routes(app: web.Application, database, bot) -> None:
     app.router.add_route("*", "/api/me/history", watch_history)
     app.router.add_get("/api/movies", list_movies)
     app.router.add_get("/api/movies/{code}", get_movie)
+    app.router.add_get("/api/movies/{code}/poster", refresh_movie_poster)
     app.router.add_get("/api/genres", list_genres)
     app.router.add_patch("/api/admin/movies/{code}", update_movie_metadata)
 
