@@ -573,7 +573,7 @@ async def skip_movie_duration(message: Message, state: FSMContext):
 async def receive_movie_duration(message: Message, state: FSMContext):
     await state.update_data(duration=message.text.strip()[:40])
     await state.set_state(AddMovie.poster)
-    await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
+    await message.answer("🖼 Kino posterini rasm sifatida yuboring yoki rasm URL manzilini kiriting. O'tkazish: /skip")
 
 
 async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = "", poster_file_id: str = ""):
