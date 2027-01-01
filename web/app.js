@@ -17,7 +17,8 @@
     total: 0,
     hasMore: false,
     selected: null,
-    loading: false
+    loading: false,
+    sessionToken: sessionStorage.getItem("filmsin:session") || ""
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -35,6 +36,28 @@
 
   function saveSaved() {
     localStorage.setItem("filmsin:saved", JSON.stringify(state.saved));
+    if (state.sessionToken) fetch(apiUrl("/api/me/saved"), { method: "PUT", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken }, body: JSON.stringify({ codes: state.saved }) }).catch(() => {});
+  }
+
+  function saveSavedLocalOnly() { localStorage.setItem("filmsin:saved", JSON.stringify(state.saved)); }
+
+  function showProfileDetails(user) {
+    $("#telegramLogin").hidden = true;
+    $("#profileHint").textContent = "Telegram profilingiz FilmsIn bilan bog‘langan.";
+    $("#profileDetails").hidden = false;
+    const avatar = user.avatar_url ? '<img src="' + escapeHTML(user.avatar_url) + '" alt="Profil rasmi">' : escapeHTML((user.first_name || user.name || "F").slice(0, 1).toUpperCase());
+    $("#profileDetails").innerHTML = '<div class="profile-identity"><div class="profile-avatar">' + avatar + '</div><div><strong>' + escapeHTML(user.name || "FilmsIn foydalanuvchisi") + '</strong><small>@' + escapeHTML(user.username || "telegram") + '</small></div></div><dl><div><dt>Telefon</dt><dd>' + escapeHTML(user.phone || "—") + '</dd></div><div><dt>Til</dt><dd>' + escapeHTML(({uz:"O‘zbekcha",ru:"Русский",en:"English"})[user.language] || "O‘zbekcha") + '</dd></div><div><dt>Telegram ID</dt><dd>' + escapeHTML(user.id) + '</dd></div></dl><p class="profile-stats">Saqlangan kinolar: ' + state.saved.length + '</p>';
+  }
+
+  async function syncProfileData() {
+    if (!state.sessionToken) return;
+    try {
+      const headers = { "Authorization": "Bearer " + state.sessionToken };
+      const profile = await fetch(apiUrl("/api/me"), { headers }).then(r => { if (!r.ok) throw new Error("Session expired"); return r.json(); });
+      const saved = await fetch(apiUrl("/api/me/saved"), { headers }).then(r => { if (!r.ok) throw new Error("Session expired"); return r.json(); });
+      state.saved = Array.isArray(saved.items) ? saved.items : [];
+      saveSavedLocalOnly(); renderMovies(); showProfileDetails(profile.user);
+    } catch (error) { state.sessionToken = ""; sessionStorage.removeItem("filmsin:session"); }
   }
 
   function escapeHTML(value) {
