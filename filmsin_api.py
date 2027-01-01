@@ -350,6 +350,7 @@ async def current_user(request: web.Request) -> web.Response:
         raise web.HTTPUnauthorized(text="Foydalanuvchi topilmadi")
     profile = dict(row)
     profile["avatar_url"] = _profile_avatar_url(request, user_id) if profile.get("photo_file_id") else ""
+    profile.pop("photo_file_id", None)
     return web.json_response({"user": profile})
 
 async def start_phone_verification(request: web.Request) -> web.Response:
@@ -408,6 +409,7 @@ async def phone_verification_status(request: web.Request) -> web.Response:
         raise web.HTTPUnauthorized(text="Telegram profilingiz topilmadi")
     user_data = dict(profile)
     user_data["avatar_url"] = _profile_avatar_url(request, user_id) if user_data.get("photo_file_id") else ""
+    user_data.pop("photo_file_id", None)
     return web.json_response({"status": "verified", "user": user_data, "session_token": _make_session(user_id)})
 
 
