@@ -360,7 +360,7 @@ async def start_phone_verification(request: web.Request) -> web.Response:
         phone = _phone_digits(payload.get("phone", "") if isinstance(payload, dict) else "")
     except Exception:
         raise web.HTTPBadRequest(text="Telefon raqamini kiriting")
-    if not 9 <= len(phone) <= 15:
+    if phone and not 9 <= len(phone) <= 15:
         raise web.HTTPBadRequest(text="Telefon raqami noto'g'ri formatda")
     db = request.app["database"]
     # A website visitor may be new: the Telegram account is bound only after
@@ -369,14 +369,14 @@ async def start_phone_verification(request: web.Request) -> web.Response:
     token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
     await db.run(
         "INSERT INTO web_phone_challenges(token_hash, user_id, phone_digits, expires_at) VALUES(?, NULL, ?, ?)",
-        token_hash, phone, time.time() + 300,
+        token_hash, phone or None, time.time() + 300,
     )
     username = await _bot_username(request)
     if not username:
         raise web.HTTPServiceUnavailable(text="Telegram bot manzili topilmadi")
     return web.json_response({
         "status": "pending", "token": raw_token,
-        "bot_url": f"https://t.me/{username}?start=verify_{raw_token}", "expires_in": 300,
+        "bot_url": f"https://t.me/{username}?start=profile_{raw_token}", "expires_in": 300,
     })
 
 
