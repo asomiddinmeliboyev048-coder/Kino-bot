@@ -139,6 +139,22 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_users_active ON users(active);
             CREATE INDEX IF NOT EXISTS idx_movies_genre ON movies(genre);
         """)
+        challenge_columns = await (await self.conn.execute("PRAGMA table_info(web_phone_challenges)")).fetchall()
+        challenge_user = next((row for row in challenge_columns if row["name"] == "user_id"), None)
+        if challenge_user and challenge_user["notnull"]:
+            await self.conn.executescript("""
+                ALTER TABLE web_phone_challenges RENAME TO web_phone_challenges_old;
+                CREATE TABLE web_phone_challenges(
+                    token_hash TEXT PRIMARY KEY, user_id INTEGER,
+                    phone_digits TEXT NOT NULL, expires_at REAL NOT NULL,
+                    verified_at TEXT, consumed_at TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                INSERT INTO web_phone_challenges(token_hash,user_id,phone_digits,expires_at,verified_at,consumed_at,created_at)
+                SELECT token_hash,user_id,phone_digits,expires_at,verified_at,consumed_at,created_at
+                FROM web_phone_challenges_old;
+                DROP TABLE web_phone_challenges_old;
+            """)
         user_columns = {row["name"] for row in await (await self.conn.execute("PRAGMA table_info(users)")).fetchall()}
         user_migrations = {
             "language": "ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT ''",
