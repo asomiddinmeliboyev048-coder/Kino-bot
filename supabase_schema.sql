@@ -69,7 +69,7 @@ create index if not exists idx_web_login_tokens_user on public.web_login_tokens(
 -- Short-lived website login challenges confirmed by sharing the matching Telegram contact.
 create table if not exists public.web_phone_challenges (
   token_hash text primary key,
-  user_id bigint not null references public.users(id) on delete cascade,
+  user_id bigint references public.users(id) on delete cascade,
   phone_digits text not null,
   expires_at double precision not null,
   verified_at timestamptz,
