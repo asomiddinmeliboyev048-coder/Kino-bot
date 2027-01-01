@@ -232,7 +232,8 @@ def normalize(value: str) -> str:
 
 
 def phone_digits(value: str) -> str:
-    return re.sub(r"\D", "", str(value or ""))
+    digits = re.sub(r"\D", "", str(value or ""))
+    return "998" + digits if len(digits) == 9 else digits
 
 
 def is_movie_code(value: str) -> bool:
