@@ -241,12 +241,14 @@ def _session_user_id(request: web.Request) -> int:
 async def current_user(request: web.Request) -> web.Response:
     user_id = _session_user_id(request)
     row = await request.app["database"].one(
-        "SELECT id, name, username, first_name, last_name, phone, language, photo_file_id, registered "
+        "SELECT id, name, username, first_name, last_name, phone, language, photo_file_id, photo_url, registered "
         "FROM users WHERE id=? AND registered=1", user_id,
     )
     if not row:
         raise web.HTTPUnauthorized(text="Foydalanuvchi topilmadi")
-    return web.json_response({"user": dict(row)})
+    profile = dict(row)
+    profile["avatar_url"] = profile.get("photo_url", "")
+    return web.json_response({"user": profile})
 
 async def update_profile_language(request: web.Request) -> web.Response:
     user_id = _session_user_id(request)
@@ -418,13 +420,17 @@ async def telegram_auth(request: web.Request) -> web.Response:
     if auth_date > time.time() + 60 or time.time() - auth_date > 86400:
         raise web.HTTPUnauthorized(text="Telegram login muddati tugagan. Qayta urinib ko'ring.")
     row = await request.app["database"].one(
-        "SELECT id, name, username, first_name, last_name, phone, language, photo_file_id, registered "
+        "SELECT id, name, username, first_name, last_name, phone, language, photo_file_id, photo_url, registered "
         "FROM users WHERE id=?", user_id,
     )
     if not row or not row["registered"]:
         raise web.HTTPForbidden(text="Avval Telegram botida telefon raqamingizni yuborib ro'yxatdan o'ting")
     profile = dict(row)
-    profile["avatar_url"] = str(payload.get("photo_url", ""))[:1000]
+    avatar_url = str(payload.get("photo_url", ""))[:1000]
+    if avatar_url:
+        await request.app["database"].run("UPDATE users SET photo_url=? WHERE id=?", avatar_url, user_id)
+        profile["photo_url"] = avatar_url
+    profile["avatar_url"] = profile.get("photo_url", "")
     return web.json_response({"user": profile, "session_token": _make_session(user_id)})
 
 
