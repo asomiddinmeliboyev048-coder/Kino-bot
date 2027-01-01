@@ -18,13 +18,48 @@
     hasMore: false,
     selected: null,
     loading: false,
-    sessionToken: sessionStorage.getItem("filmsin:session") || "",
+    sessionToken: localStorage.getItem("filmsin:session") || "",
     history: []
   };
 
   const $ = (selector) => document.querySelector(selector);
   const grid = $("#movieGrid");
   const toast = $("#toast");
+
+  let latestPosterUrl = "";
+
+  function applyHeaderBackdrop() {
+    const header = $("#topbar");
+    if (!header) return;
+    const light = document.body.dataset.theme === "light";
+    header.style.backgroundImage = latestPosterUrl
+      ? (light
+        ? 'linear-gradient(90deg,rgba(248,249,251,.86),rgba(248,249,251,.64)),url("' + latestPosterUrl.replace(/["\\]/g, "") + '")'
+        : 'linear-gradient(90deg,rgba(10,12,16,.82),rgba(10,12,16,.58)),url("' + latestPosterUrl.replace(/["\\]/g, "") + '")')
+      : "";
+    header.classList.toggle("has-movie-backdrop", Boolean(latestPosterUrl));
+  }
+
+  function applyTheme(theme) {
+    const selected = theme === "light" ? "light" : "dark";
+    document.body.dataset.theme = selected;
+    applyHeaderBackdrop();
+    const button = $("#themeToggle");
+    const icon = $("#themeIcon");
+    if (button && icon) {
+      icon.textContent = selected === "dark" ? "☼" : "☾";
+      button.setAttribute("aria-label", selected === "dark" ? "Light rejimga o'tish" : "Dark rejimga o'tish");
+      button.title = selected === "dark" ? "Light mode" : "Dark mode";
+    }
+    try { localStorage.setItem("filmsin:theme", selected); } catch {}
+  }
+
+  function initTheme() {
+    let saved = "dark";
+    try { saved = localStorage.getItem("filmsin:theme") || "dark"; } catch {}
+    applyTheme(saved);
+  }
+
 
   function readSaved() {
     try {
@@ -71,7 +106,7 @@
       if (!response.ok) throw new Error(data.message || data.error || "Saytga kirish havolasi eskirgan. Botdan yangi havola oling.");
       state.sessionToken = data.session_token || "";
       if (!state.sessionToken) throw new Error("Sayt sessiyasi yaratilmadi.");
-      sessionStorage.setItem("filmsin:session", state.sessionToken);
+      localStorage.setItem("filmsin:session", state.sessionToken);
       await syncProfileData();
       if (!state.sessionToken) throw new Error("Profil ma'lumotlari yuklanmadi. Sahifani yangilab, botdan /site havolasini qayta oling.");
       $("#profilePanel").classList.add("open");
@@ -92,7 +127,7 @@
       state.saved = Array.isArray(saved.items) ? saved.items : [];
       state.history = Array.isArray(history.items) ? history.items : [];
       saveSavedLocalOnly(); renderMovies(); showProfileDetails(profile.user);
-    } catch (error) { state.sessionToken = ""; sessionStorage.removeItem("filmsin:session"); }
+    } catch (error) { state.sessionToken = ""; localStorage.removeItem("filmsin:session"); }
   }
 
   function escapeHTML(value) {
@@ -241,6 +276,8 @@
     $("#heroBackdrop").style.backgroundImage = featured.poster_url
       ? 'url("' + featured.poster_url.replace(/["\\]/g, "") + '")'
       : "linear-gradient(110deg,#11151d,#252a33 50%,#090a0d)";
+    latestPosterUrl = featured.poster_url || "";
+    applyHeaderBackdrop();
     $("#heroInfo").onclick = () => openMovie(featured.code);
   }
 
@@ -403,6 +440,9 @@
     if ($("#searchSection").classList.contains("open")) closeSearchPanel();
     else openSearchPanel();
   });
+  $("#themeToggle").addEventListener("click", () => {
+    applyTheme(document.body.dataset.theme === "dark" ? "light" : "dark");
+  });
   let phoneVerificationTimer = null;
 
   function openProfile() {
@@ -414,8 +454,8 @@
     host.hidden = false;
     $("#profileDetails").hidden = true;
     if (state.sessionToken) { syncProfileData(); return; }
-    $("#profileHint").textContent = "Telegramda ro'yxatdan o'tgan telefon raqamingizni kiriting. Tasdiqlash aynan o'sha Telegram akkauntida amalga oshadi.";
-    host.innerHTML = '<form class="phone-login-form" id="phoneLoginForm"><label for="phoneLoginInput">Telefon raqami</label><input id="phoneLoginInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="+998 90 123 45 67" required><button class="btn btn-gold" type="submit">Telegram orqali tasdiqlash ↗</button><p>Raqamingiz botdagi tasdiqlangan raqam bilan mos bo‘lishi kerak.</p></form>';
+    $("#profileHint").textContent = "Telefon raqamingizni kiriting. Botga o'tib, aynan shu raqamli Telegram akkauntingizdan kontakt yuboring. Shundan keyin profilingiz yaratiladi.";
+    host.innerHTML = '<form class="phone-login-form" id="phoneLoginForm"><label for="phoneLoginInput">Telefon raqami</label><input id="phoneLoginInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="+998 90 123 45 67" required><button class="btn btn-gold" type="submit">Telegram orqali tasdiqlash ↗</button><p>Masalan: +998 90 123 45 67. Telegram kontakt yuborilgandan keyin profilingiz saqlanadi.</p></form>';
     $("#phoneLoginForm").addEventListener("submit", startPhoneVerification);
   }
 
@@ -433,7 +473,7 @@
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || data.error || "Tasdiqlashni boshlashda xatolik.");
-      host.innerHTML = '<div class="phone-verification-pending"><strong>Telegramda tasdiqlang</strong><p>Quyidagi tugmani bosing, bot ochilgach telefon raqamingizni Telegram tugmasi orqali yuboring.</p><a class="btn btn-gold" href="' + escapeHTML(data.bot_url) + '" target="_blank" rel="noopener">Telegram botni ochish ↗</a><small>Havola 5 daqiqa amal qiladi. Tasdiqlangach profilingiz avtomatik ochiladi.</small></div>';
+      host.innerHTML = '<div class="phone-verification-pending"><strong>Telegram orqali ro‘yxatdan o‘ting</strong><p>Botni oching va telefon raqamingizni Telegram tugmasi orqali yuboring. Profil faqat kontakt yuborilgandan keyin yaratiladi.</p><a class="btn btn-gold" href="' + escapeHTML(data.bot_url) + '" target="_blank" rel="noopener">Telegram botni ochish ↗</a><small>Havola 5 daqiqa amal qiladi. Tasdiqlangach profilingiz avtomatik ochiladi.</small></div>';
       pollPhoneVerification(data.token);
     } catch (error) {
       showToast(error.message || "Tasdiqlashda xatolik yuz berdi.");
@@ -513,6 +553,7 @@
     }
   });
 
+  initTheme();
   if (BOT_USERNAME) $("#telegramLink").href = "https://t.me/" + BOT_USERNAME;
   loadGenres();
   loadMovies();

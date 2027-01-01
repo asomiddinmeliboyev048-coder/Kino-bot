@@ -24,7 +24,8 @@ PUBLIC_FIELDS = {
 CODE_RE = re.compile(r"^[1-9][0-9]{2}$")
 
 def _phone_digits(value: str) -> str:
-    return re.sub(r"\D", "", str(value or ""))
+    digits = re.sub(r"\D", "", str(value or ""))
+    return "998" + digits if len(digits) == 9 else digits
 
 
 def _normalize(value: str) -> str:
@@ -230,6 +231,34 @@ async def get_movie(request: web.Request) -> web.Response:
     return web.json_response({"movie": movie})
 
 
+def _profile_avatar_url(request: web.Request, user_id: int) -> str:
+    scheme = request.headers.get("X-Forwarded-Proto", request.scheme).split(",")[0].strip()
+    return f"{scheme}://{request.host}/api/users/{user_id}/avatar"
+
+
+async def profile_avatar_image(request: web.Request) -> web.Response:
+    try:
+        user_id = int(request.match_info["user_id"])
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="Profil ID noto'g'ri")
+    row = await request.app["database"].one(
+        "SELECT photo_file_id FROM users WHERE id=? AND registered=1", user_id,
+    )
+    if not row or not row["photo_file_id"]:
+        raise web.HTTPNotFound(text="Profil rasmi topilmadi")
+    try:
+        bot = request.app["bot"]
+        file = await bot.get_file(row["photo_file_id"])
+        image_data = await bot.download_file(file.file_path)
+        body = image_data.getvalue() if hasattr(image_data, "getvalue") else image_data.read()
+        return web.Response(body=body, content_type="image/jpeg", headers={
+            "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff",
+        })
+    except Exception:
+        logging.exception("Could not load Telegram profile photo for user %s", user_id)
+        raise web.HTTPBadGateway(text="Telegram profil rasmini yuklab bo'lmadi")
+
+
 async def movie_poster_image(request: web.Request) -> web.Response:
     raw_code = request.match_info["code"]
     if not CODE_RE.fullmatch(raw_code):
@@ -321,7 +350,8 @@ async def current_user(request: web.Request) -> web.Response:
     if not row:
         raise web.HTTPUnauthorized(text="Foydalanuvchi topilmadi")
     profile = dict(row)
-    profile["avatar_url"] = profile.get("photo_url", "")
+    profile["avatar_url"] = _profile_avatar_url(request, user_id) if profile.get("photo_file_id") else ""
+    profile.pop("photo_file_id", None)
     return web.json_response({"user": profile})
 
 async def start_phone_verification(request: web.Request) -> web.Response:
@@ -333,15 +363,13 @@ async def start_phone_verification(request: web.Request) -> web.Response:
     if not 9 <= len(phone) <= 15:
         raise web.HTTPBadRequest(text="Telefon raqami noto'g'ri formatda")
     db = request.app["database"]
-    rows = await db.all("SELECT id, phone FROM users WHERE registered=1")
-    user_id = next((int(row["id"]) for row in rows if _phone_digits(row["phone"]) == phone), None)
-    if not user_id:
-        raise web.HTTPNotFound(text="Bu raqam bilan tasdiqlangan FilmsIn Telegram profili topilmadi. Avval botda ro'yxatdan o'ting.")
+    # A website visitor may be new: the Telegram account is bound only after
+    # the bot receives the matching self-contact from that account.
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
     await db.run(
-        "INSERT INTO web_phone_challenges(token_hash, user_id, phone_digits, expires_at) VALUES(?, ?, ?, ?)",
-        token_hash, user_id, phone, time.time() + 300,
+        "INSERT INTO web_phone_challenges(token_hash, user_id, phone_digits, expires_at) VALUES(?, NULL, ?, ?)",
+        token_hash, phone, time.time() + 300,
     )
     username = await _bot_username(request)
     if not username:
@@ -380,7 +408,10 @@ async def phone_verification_status(request: web.Request) -> web.Response:
     )
     if not profile:
         raise web.HTTPUnauthorized(text="Telegram profilingiz topilmadi")
-    return web.json_response({"status": "verified", "user": dict(profile), "session_token": _make_session(user_id)})
+    user_data = dict(profile)
+    user_data["avatar_url"] = _profile_avatar_url(request, user_id) if user_data.get("photo_file_id") else ""
+    user_data.pop("photo_file_id", None)
+    return web.json_response({"status": "verified", "user": user_data, "session_token": _make_session(user_id)})
 
 
 async def update_profile_language(request: web.Request) -> web.Response:
@@ -527,6 +558,7 @@ def setup_api_routes(app: web.Application, database, bot) -> None:
     app.router.add_route("*", "/api/me/saved", saved_movies)
     app.router.add_route("*", "/api/me/history", watch_history)
     app.router.add_get("/api/movies", list_movies)
+    app.router.add_get("/api/users/{user_id}/avatar", profile_avatar_image)
     app.router.add_get("/api/movies/latest", latest_movie)
     app.router.add_get("/api/movies/{code}/poster-image", movie_poster_image)
     app.router.add_get("/api/movies/{code}", get_movie)
