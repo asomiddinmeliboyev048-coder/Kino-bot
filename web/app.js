@@ -26,9 +26,24 @@
   const grid = $("#movieGrid");
   const toast = $("#toast");
 
+  let latestPosterUrl = "";
+
+  function applyHeaderBackdrop() {
+    const header = $("#topbar");
+    if (!header) return;
+    const light = document.body.dataset.theme === "light";
+    header.style.backgroundImage = latestPosterUrl
+      ? (light
+        ? 'linear-gradient(90deg,rgba(248,249,251,.86),rgba(248,249,251,.64)),url("' + latestPosterUrl.replace(/["\\]/g, "") + '")'
+        : 'linear-gradient(90deg,rgba(10,12,16,.82),rgba(10,12,16,.58)),url("' + latestPosterUrl.replace(/["\\]/g, "") + '")')
+      : "";
+    header.classList.toggle("has-movie-backdrop", Boolean(latestPosterUrl));
+  }
+
   function applyTheme(theme) {
     const selected = theme === "light" ? "light" : "dark";
     document.body.dataset.theme = selected;
+    applyHeaderBackdrop();
     const button = $("#themeToggle");
     const icon = $("#themeIcon");
     if (button && icon) {
@@ -261,13 +276,8 @@
     $("#heroBackdrop").style.backgroundImage = featured.poster_url
       ? 'url("' + featured.poster_url.replace(/["\\]/g, "") + '")'
       : "linear-gradient(110deg,#11151d,#252a33 50%,#090a0d)";
-    const header = $("#topbar");
-    if (header) {
-      header.style.backgroundImage = featured.poster_url
-        ? 'linear-gradient(90deg,rgba(10,12,16,.82),rgba(10,12,16,.58)),url("' + featured.poster_url.replace(/["\\]/g, "") + '")'
-        : "";
-      header.classList.toggle("has-movie-backdrop", Boolean(featured.poster_url));
-    }
+    latestPosterUrl = featured.poster_url || "";
+    applyHeaderBackdrop();
     $("#heroInfo").onclick = () => openMovie(featured.code);
   }
 
