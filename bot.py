@@ -137,7 +137,7 @@ class Database:
             "duration": "ALTER TABLE movies ADD COLUMN duration TEXT NOT NULL DEFAULT ''",
             "poster_url": "ALTER TABLE movies ADD COLUMN poster_url TEXT NOT NULL DEFAULT ''",
             "is_featured": "ALTER TABLE movies ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0",
-            "video_url": "ALTER TABLE movies ADD COLUMN video_url TEXT NOT NULL DEFAULT '\"",
+            "video_url": "ALTER TABLE movies ADD COLUMN video_url TEXT NOT NULL DEFAULT ''",
         }
         for column, statement in migrations.items():
             if column not in existing_columns:
