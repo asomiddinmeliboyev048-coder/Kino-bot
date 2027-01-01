@@ -222,6 +222,11 @@
       '<span' + (i === 0 ? ' class="gold"' : '') + '>' + escapeHTML(item) + '</span>'
     ).join("");
     $("#detailDescription").textContent = movie.description || "Ushbu film haqida tavsif hozircha kiritilmagan.";
+    const player = $("#detailVideo");
+    player.pause();
+    player.removeAttribute("src");
+    player.hidden = !movie.video_url;
+    if (movie.video_url) { player.src = movie.video_url; player.load(); }
     const botUrl = movie.telegram_url || (BOT_USERNAME
       ? "https://t.me/" + BOT_USERNAME + "?start=" + movie.code
       : "");
@@ -241,6 +246,8 @@
   }
 
   function closeModal() {
+    const player = $("#detailVideo");
+    if (player) { player.pause(); player.removeAttribute("src"); }
     $("#movieModal").classList.remove("open");
     $("#movieModal").setAttribute("aria-hidden", "true");
     document.body.style.overflow = "";
