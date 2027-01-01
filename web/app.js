@@ -26,6 +26,26 @@
   const grid = $("#movieGrid");
   const toast = $("#toast");
 
+  function applyTheme(theme) {
+    const selected = theme === "light" ? "light" : "dark";
+    document.body.dataset.theme = selected;
+    const button = $("#themeToggle");
+    const icon = $("#themeIcon");
+    if (button && icon) {
+      icon.textContent = selected === "dark" ? "☼" : "☾";
+      button.setAttribute("aria-label", selected === "dark" ? "Light rejimga o'tish" : "Dark rejimga o'tish");
+      button.title = selected === "dark" ? "Light mode" : "Dark mode";
+    }
+    try { localStorage.setItem("filmsin:theme", selected); } catch {}
+  }
+
+  function initTheme() {
+    let saved = "dark";
+    try { saved = localStorage.getItem("filmsin:theme") || "dark"; } catch {}
+    applyTheme(saved);
+  }
+
+
   function readSaved() {
     try {
       const parsed = JSON.parse(localStorage.getItem("filmsin:saved") || "[]");
@@ -241,6 +261,13 @@
     $("#heroBackdrop").style.backgroundImage = featured.poster_url
       ? 'url("' + featured.poster_url.replace(/["\\]/g, "") + '")'
       : "linear-gradient(110deg,#11151d,#252a33 50%,#090a0d)";
+    const header = $("#topbar");
+    if (header) {
+      header.style.backgroundImage = featured.poster_url
+        ? 'linear-gradient(90deg,rgba(10,12,16,.82),rgba(10,12,16,.58)),url("' + featured.poster_url.replace(/["\\]/g, "") + '")'
+        : "";
+      header.classList.toggle("has-movie-backdrop", Boolean(featured.poster_url));
+    }
     $("#heroInfo").onclick = () => openMovie(featured.code);
   }
 
@@ -403,6 +430,9 @@
     if ($("#searchSection").classList.contains("open")) closeSearchPanel();
     else openSearchPanel();
   });
+  $("#themeToggle").addEventListener("click", () => {
+    applyTheme(document.body.dataset.theme === "dark" ? "light" : "dark");
+  });
   let phoneVerificationTimer = null;
 
   function openProfile() {
@@ -513,6 +543,7 @@
     }
   });
 
+  initTheme();
   if (BOT_USERNAME) $("#telegramLink").href = "https://t.me/" + BOT_USERNAME;
   loadGenres();
   loadMovies();
