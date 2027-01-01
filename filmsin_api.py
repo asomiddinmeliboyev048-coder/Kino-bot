@@ -248,6 +248,19 @@ async def current_user(request: web.Request) -> web.Response:
         raise web.HTTPUnauthorized(text="Foydalanuvchi topilmadi")
     return web.json_response({"user": dict(row)})
 
+async def update_profile_language(request: web.Request) -> web.Response:
+    user_id = _session_user_id(request)
+    try:
+        payload = await request.json()
+        language = payload.get("language", "") if isinstance(payload, dict) else ""
+    except Exception:
+        raise web.HTTPBadRequest(text="JSON yuborilishi kerak")
+    if language not in {"uz", "ru", "en"}:
+        raise web.HTTPBadRequest(text="Til noto'g'ri")
+    await request.app["database"].run("UPDATE users SET language=? WHERE id=?", language, user_id)
+    return web.json_response({"status": "ok", "language": language})
+
+
 async def saved_movies(request: web.Request) -> web.Response:
     user_id = _session_user_id(request)
     db = request.app["database"]
@@ -372,6 +385,7 @@ def setup_api_routes(app: web.Application, database, bot) -> None:
     app.router.add_get("/api/health", api_health)
     app.router.add_post("/api/auth/telegram", telegram_auth)
     app.router.add_get("/api/me", current_user)
+    app.router.add_patch("/api/me/language", update_profile_language)
     app.router.add_route("*", "/api/me/saved", saved_movies)
     app.router.add_route("*", "/api/me/history", watch_history)
     app.router.add_get("/api/movies", list_movies)
