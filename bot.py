@@ -108,7 +108,7 @@ class Database:
                 code INTEGER PRIMARY KEY, file_id TEXT NOT NULL, kind TEXT NOT NULL,
                 title TEXT NOT NULL, norm TEXT NOT NULL, views INTEGER DEFAULT 0,
                 description TEXT NOT NULL DEFAULT '', genre TEXT NOT NULL DEFAULT 'Boshqa',
-                year INTEGER, duration TEXT NOT NULL DEFAULT '', poster_url TEXT NOT NULL DEFAULT '',
+                year INTEGER, duration TEXT NOT NULL DEFAULT '', poster_url TEXT NOT NULL DEFAULT '', poster_file_id TEXT NOT NULL DEFAULT '',
                 is_featured INTEGER NOT NULL DEFAULT 0, video_url TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS channels(chat_id INTEGER PRIMARY KEY, title TEXT, url TEXT);
@@ -156,6 +156,7 @@ class Database:
             "year": "ALTER TABLE movies ADD COLUMN year INTEGER",
             "duration": "ALTER TABLE movies ADD COLUMN duration TEXT NOT NULL DEFAULT ''",
             "poster_url": "ALTER TABLE movies ADD COLUMN poster_url TEXT NOT NULL DEFAULT ''",
+            "poster_file_id": "ALTER TABLE movies ADD COLUMN poster_file_id TEXT NOT NULL DEFAULT ''",
             "is_featured": "ALTER TABLE movies ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0",
             "video_url": "ALTER TABLE movies ADD COLUMN video_url TEXT NOT NULL DEFAULT ''",
         }
@@ -557,7 +558,7 @@ async def receive_movie_year(message: Message, state: FSMContext):
 async def skip_movie_duration(message: Message, state: FSMContext):
     await state.update_data(duration="")
     await state.set_state(AddMovie.poster)
-    await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
+    await message.answer("🖼 Kino muqovasini rasm sifatida yuboring (tavsiya) yoki to'g'ridan-to'g'ri rasm URL yuboring. /skip — o'tkazish.")
 
 
 @admin.message(AddMovie.duration, F.text)
@@ -567,14 +568,14 @@ async def receive_movie_duration(message: Message, state: FSMContext):
     await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
 
 
-async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = "", video_url: str = ""):
+async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = "", video_url: str = "", poster_file_id: str = ""):
     data = await state.get_data()
     await db.run(
-        "INSERT INTO movies(code, file_id, kind, title, norm, description, genre, year, duration, poster_url, video_url) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO movies(code, file_id, kind, title, norm, description, genre, year, duration, poster_url, video_url, poster_file_id) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         data["code"], data["file_id"], data["kind"], data["title"], normalize(data["title"]),
         data.get("description", ""), data.get("genre", "Boshqa"), data.get("year"),
-        data.get("duration", ""), poster_url, video_url,
+        data.get("duration", ""), poster_url, video_url, poster_file_id,
     )
     await state.clear()
     username = (await bot.me()).username
@@ -585,6 +586,14 @@ async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, p
         f"🎭 Janr: {html.escape(data.get('genre', 'Boshqa'))}\n"
         f"Havola: https://t.me/{username}?start={data['code']}"
     )
+
+
+@admin.message(AddMovie.poster, F.photo)
+async def receive_movie_poster_photo(message: Message, state: FSMContext):
+    photo = message.photo[-1]
+    await state.update_data(poster_file_id=photo.file_id, poster_url="")
+    await state.set_state(AddMovie.stream)
+    await message.answer("✅ Poster rasmi qabul qilindi. Saytda shu rasm muqova bo'lib ko'rinadi.\n🌐 Endi video uchun to'g'ridan-to'g'ri MP4 URL yoki Cloudflare Stream ID/havolasini yuboring. /skip — video havolasini o'tkazish.")
 
 
 @admin.message(AddMovie.poster, Command("skip"))
@@ -646,7 +655,7 @@ async def import_video_to_cloudflare(url: str, title: str) -> tuple[str, str]:
 @admin.message(AddMovie.stream, Command("skip"))
 async def skip_movie_stream(message: Message, state: FSMContext, bot: Bot):
     data = await state.get_data()
-    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), "")
+    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), "", data.get("poster_file_id", ""))
 
 
 @admin.message(AddMovie.stream, F.text)
@@ -657,7 +666,7 @@ async def receive_movie_stream(message: Message, state: FSMContext, bot: Bot):
         return
     data = await state.get_data()
     video_ref, stream_note = await import_video_to_cloudflare(url, data.get("title", "FilmsIn video"))
-    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), video_ref[:2000])
+    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), video_ref[:2000], data.get("poster_file_id", ""))
     await message.answer(stream_note)
 
 @admin.message(DeleteMovie.code, F.text)
