@@ -77,6 +77,7 @@ class Database:
                 first_name TEXT NOT NULL DEFAULT '',
                 last_name TEXT NOT NULL DEFAULT '',
                 photo_file_id TEXT NOT NULL DEFAULT '',
+                photo_url TEXT NOT NULL DEFAULT '',
                 registered INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS movies(
