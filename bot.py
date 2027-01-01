@@ -658,6 +658,8 @@ async def complete_registration(message: Message, state: FSMContext, bot: Bot):
         user.full_name, user.username or "", user.first_name or "", user.last_name or "",
         contact.phone_number, photo_file_id, user.id,
     )
+    registration_data = await state.get_data()
+    pending_code = int(registration_data.get("pending_code") or 0)
     await state.clear()
     messages = {
         "uz": "✅ Ro'yxatdan o'tdingiz! FilmsIn.uz saytida ham shu Telegram profilingiz bilan avtomatik tanilasiz.",
@@ -665,6 +667,8 @@ async def complete_registration(message: Message, state: FSMContext, bot: Bot):
         "en": "✅ Registration complete! The same Telegram profile will be available on FilmsIn.uz.",
     }
     await message.answer(messages.get(language, messages["uz"]), reply_markup=menu(user.id))
+    if pending_code and await subscription_gate(bot, user.id, pending_code):
+        await send_movie(bot, user.id, pending_code)
 
 
 @public.message(Registration.phone)
@@ -689,6 +693,7 @@ async def start_command(
             [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang:ru")],
             [InlineKeyboardButton(text="🇬🇧 English", callback_data="lang:en")],
         ])
+        await state.update_data(pending_code=code)
         await state.set_state(Registration.language)
         await message.answer("👋 FilmsIn'ga xush kelibsiz! Avval tilni tanlang:", reply_markup=keyboard)
         return
