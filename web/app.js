@@ -431,7 +431,7 @@
         headers: { "Content-Type": "application/json", "Accept": "application/json" },
         body: JSON.stringify({ phone })
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || data.error || "Tasdiqlashni boshlashda xatolik.");
       host.innerHTML = '<div class="phone-verification-pending"><strong>Telegramda tasdiqlang</strong><p>Quyidagi tugmani bosing, bot ochilgach telefon raqamingizni Telegram tugmasi orqali yuboring.</p><a class="btn btn-gold" href="' + escapeHTML(data.bot_url) + '" target="_blank" rel="noopener">Telegram botni ochish ↗</a><small>Havola 5 daqiqa amal qiladi. Tasdiqlangach profilingiz avtomatik ochiladi.</small></div>';
       pollPhoneVerification(data.token);
@@ -448,7 +448,7 @@
         const response = await fetch(apiUrl("/api/auth/phone-status?token=" + encodeURIComponent(token)), {
           headers: { "Accept": "application/json" }
         });
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.message || data.error || "Tasdiqlash muddati tugadi. Qaytadan urinib ko‘ring.");
         if (data.status === "verified") {
           state.sessionToken = data.session_token || "";
