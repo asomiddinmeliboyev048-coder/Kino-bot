@@ -137,6 +137,7 @@ class Database:
             "duration": "ALTER TABLE movies ADD COLUMN duration TEXT NOT NULL DEFAULT ''",
             "poster_url": "ALTER TABLE movies ADD COLUMN poster_url TEXT NOT NULL DEFAULT ''",
             "is_featured": "ALTER TABLE movies ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0",
+            "video_url": "ALTER TABLE movies ADD COLUMN video_url TEXT NOT NULL DEFAULT '\"",
         }
         for column, statement in migrations.items():
             if column not in existing_columns:
@@ -280,6 +281,7 @@ class AddMovie(StatesGroup):
     year = State()
     duration = State()
     poster = State()
+    stream = State()
 
 
 class Registration(StatesGroup):
@@ -527,14 +529,14 @@ async def receive_movie_duration(message: Message, state: FSMContext):
     await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
 
 
-async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = ""):
+async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = "", video_url: str = ""):
     data = await state.get_data()
     await db.run(
-        "INSERT INTO movies(code, file_id, kind, title, norm, description, genre, year, duration, poster_url) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO movies(code, file_id, kind, title, norm, description, genre, year, duration, poster_url, video_url) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         data["code"], data["file_id"], data["kind"], data["title"], normalize(data["title"]),
         data.get("description", ""), data.get("genre", "Boshqa"), data.get("year"),
-        data.get("duration", ""), poster_url,
+        data.get("duration", ""), poster_url, video_url,
     )
     await state.clear()
     username = (await bot.me()).username
@@ -548,18 +550,37 @@ async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, p
 
 
 @admin.message(AddMovie.poster, Command("skip"))
-async def skip_movie_poster(message: Message, state: FSMContext, bot: Bot):
-    await finish_movie_creation(message, state, bot)
+async def skip_movie_poster(message: Message, state: FSMContext):
+    await state.update_data(poster_url="")
+    await state.set_state(AddMovie.stream)
+    await message.answer("🌐 Saytda to'g'ridan-to'g'ri ko'rish uchun MP4 video URL yuboring yoki /skip yozing.")
 
 
 @admin.message(AddMovie.poster, F.text)
-async def receive_movie_poster(message: Message, state: FSMContext, bot: Bot):
+async def receive_movie_poster(message: Message, state: FSMContext):
     url = message.text.strip()
     if not url.startswith(("https://", "http://")):
         await message.answer("Poster uchun to'liq http:// yoki https:// URL yuboring yoki /skip yozing.")
         return
-    await finish_movie_creation(message, state, bot, url[:1000])
+    await state.update_data(poster_url=url[:1000])
+    await state.set_state(AddMovie.stream)
+    await message.answer("🌐 Saytda to'g'ridan-to'g'ri ko'rish uchun MP4 video URL yuboring yoki /skip yozing.")
 
+
+@admin.message(AddMovie.stream, Command("skip"))
+async def skip_movie_stream(message: Message, state: FSMContext, bot: Bot):
+    data = await state.get_data()
+    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), "")
+
+
+@admin.message(AddMovie.stream, F.text)
+async def receive_movie_stream(message: Message, state: FSMContext, bot: Bot):
+    url = message.text.strip()
+    if not url.startswith(("https://", "http://")):
+        await message.answer("Video havolasi http:// yoki https:// bilan boshlanishi kerak. Yoki /skip yozing.")
+        return
+    data = await state.get_data()
+    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), url[:2000])
 
 @admin.message(DeleteMovie.code, F.text)
 async def delete_movie_finish(message: Message, state: FSMContext):
