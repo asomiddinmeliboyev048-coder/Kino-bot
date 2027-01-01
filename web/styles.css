@@ -96,3 +96,34 @@ body{background:radial-gradient(ellipse at 80% -15%,#252a33 0,transparent 34%),v
 @media(max-width:360px){.main-area{padding:0 11px}.topbar{margin:0 -11px;padding:0 11px}.hero-content{padding:18px 15px}.hero h1{font-size:33px}.movie-grid{gap:16px 9px}}
 
 .poster-wrap:has(img[style*='display: none'])::before{content:'FILMSIN';position:absolute;inset:0;display:grid;place-items:center;color:#ffffff2b;font:800 22px Outfit,sans-serif;letter-spacing:5px;background:radial-gradient(circle at 50% 30%,#ffffff12,transparent 55%)}
+
+
+/* Compact cinema header with a single animated search control */
+.topbar-minimal{height:58px;justify-content:flex-end;gap:10px;border-bottom:0}
+.icon-search-trigger{width:42px;height:42px;display:grid;place-items:center;border:1px solid #ffffff20;border-radius:50%;background:#151922;color:#f5f6f8;box-shadow:0 8px 24px #0004;transition:transform .22s,border-color .22s,background .22s}
+.icon-search-trigger span{font-size:25px;line-height:1;transform:translateY(-1px)}
+.icon-search-trigger:hover{transform:scale(1.06);border-color:#ffffff70;background:#202631}
+.search-section{position:fixed;z-index:75;top:68px;right:clamp(18px,5.2vw,90px);width:min(590px,calc(100vw - 36px));margin:0;display:none;filter:drop-shadow(0 22px 55px #000a)}
+.search-section.open{display:block;animation:searchReveal .24s cubic-bezier(.2,.8,.2,1) both}
+.search-section .search-heading{display:none}
+.search-section .search-panel{min-height:62px;padding:9px 10px 9px 17px;border-radius:15px;background:#171c25f7;border:1px solid #ffffff24;box-shadow:0 15px 45px #0008;backdrop-filter:blur(20px)}
+.search-section .search-field input,.search-section .code-field input{font-size:13px}
+.search-section .search-submit{border-radius:10px;padding:0 18px}
+.search-section .search-divider{background:#ffffff1b}
+.search-section .code-field{width:125px}
+@keyframes searchReveal{from{opacity:0;transform:translateY(-9px) scale(.97);transform-origin:top right}to{opacity:1;transform:translateY(0) scale(1)}}
+.poster-wrap.poster-error:before{content:"FILMSIN";position:absolute;inset:0;display:grid;place-items:center;color:#ffffff35;font:800 22px Outfit,sans-serif;letter-spacing:5px;background:radial-gradient(circle at 50% 30%,#ffffff12,transparent 55%)}
+.detail-stream{display:block;width:100%;aspect-ratio:16/9;margin:18px 0 20px;border:1px solid #ffffff1c;border-radius:9px;background:#000}
+.detail-stream[hidden]{display:none}
+@media(max-width:760px){
+ .topbar-minimal{height:50px;margin:0 -14px;padding:0 14px}
+ .icon-search-trigger{width:39px;height:39px}
+ .search-section{top:58px;right:12px;width:calc(100vw - 24px)}
+ .search-section .search-panel{gap:9px;padding:8px 9px 8px 12px}
+ .search-section .search-field{gap:8px}
+ .search-section .search-field input{font-size:12px}
+ .search-section .code-field{width:84px;gap:6px}
+ .search-section .code-field input{font-size:11px}
+ .search-section .search-submit{padding:0 11px;font-size:10px}
+ .detail-stream{max-height:32vh}
+}
