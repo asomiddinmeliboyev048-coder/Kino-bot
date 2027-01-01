@@ -317,8 +317,55 @@
     event.target.value = event.target.value.replace(/\D/g, "").slice(0, 3);
   });
   $("#focusSearch").addEventListener("click", () => setPage("search"));
-  $("#mobileProfile").addEventListener("click", () => showToast("Profil imkoniyati keyingi bosqichda qo‘shiladi."));
-  $("#profileButton").addEventListener("click", () => showToast("Profil imkoniyati keyingi bosqichda qo‘shiladi."));
+  function openProfile() {
+    const panel = $("#profilePanel");
+    panel.classList.add("open");
+    panel.setAttribute("aria-hidden", "false");
+    const host = $("#telegramLogin");
+    host.innerHTML = "";
+    if (!BOT_USERNAME) {
+      $("#profileHint").textContent = "Bot username konfiguratsiyada topilmadi.";
+      return;
+    }
+    const script = document.createElement("script");
+    script.async = true;
+    script.src = "https://telegram.org/js/telegram-widget.js?22";
+    script.setAttribute("data-telegram-login", BOT_USERNAME);
+    script.setAttribute("data-size", "large");
+    script.setAttribute("data-radius", "8");
+    script.setAttribute("data-request-access", "write");
+    script.setAttribute("data-onauth", "onFilmsInTelegramAuth(user)");
+    host.appendChild(script);
+  }
+
+  window.onFilmsInTelegramAuth = async (telegramUser) => {
+    try {
+      const response = await fetch(apiUrl("/api/auth/telegram"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify(telegramUser)
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || data.error || "Telegram profilingiz topilmadi. Avval botda ro'yxatdan o'ting.");
+      const user = data.user;
+      $("#telegramLogin").hidden = true;
+      $("#profileHint").textContent = "Telegram profilingiz FilmsIn bilan bog'landi.";
+      $("#profileDetails").hidden = false;
+      $("#profileDetails").innerHTML = '<div class="profile-identity"><div class="profile-avatar">' + escapeHTML((user.first_name || user.name || "F").slice(0,1).toUpperCase()) + '</div><div><strong>' + escapeHTML(user.name || "FilmsIn foydalanuvchisi") + '</strong><small>@' + escapeHTML(user.username || "telegram") + '</small></div></div><dl><div><dt>Telefon</dt><dd>' + escapeHTML(user.phone || "—") + '</dd></div><div><dt>Til</dt><dd>' + escapeHTML(({uz:"O‘zbekcha",ru:"Русский",en:"English"})[user.language] || "O‘zbekcha") + '</dd></div><div><dt>Telegram ID</dt><dd>' + escapeHTML(user.id) + '</dd></div></dl>';
+    } catch (error) {
+      showToast(error.message || "Kirishda xatolik yuz berdi.");
+    }
+  };
+
+  function closeProfile() {
+    $("#profilePanel").classList.remove("open");
+    $("#profilePanel").setAttribute("aria-hidden", "true");
+  }
+  $("#mobileProfile").addEventListener("click", openProfile);
+  $("#profileButton").addEventListener("click", openProfile);
+  document.addEventListener("click", event => {
+    if (event.target.closest("[data-close-profile]")) closeProfile();
+  });
   $("#heroExplore").addEventListener("click", () => $("#genresSection").scrollIntoView({ behavior: "smooth" }));
   $("#clearFilters").addEventListener("click", () => {
     state.genre = "";
