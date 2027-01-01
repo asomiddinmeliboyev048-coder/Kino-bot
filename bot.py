@@ -216,7 +216,7 @@ def normalize(value: str) -> str:
 
 
 def phone_digits(value: str) -> str:
-    return re.sub(r"\\D", "", str(value or ""))
+    return re.sub(r"\D", "", str(value or ""))
 
 
 def is_movie_code(value: str) -> bool:
