@@ -356,7 +356,7 @@ async def show_stats(message: Message, state: FSMContext):
     movies, views = await db.one("SELECT COUNT(*), COALESCE(SUM(views), 0) FROM movies")
     today = (await db.one(
         "SELECT COUNT(*) FROM users "
-        "WHERE (joined::timestamptz AT TIME ZONE 'Asia/Tashkent')::date = (now() AT TIME ZONE 'Asia/Tashkent')::date"
+        "WHERE date(joined, '+5 hours') = date('now', '+5 hours')"
     ))[0]
     await message.answer(
         f"👥 Foydalanuvchilar: {users} (faol: {active})\n"
