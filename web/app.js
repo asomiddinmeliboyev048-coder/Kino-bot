@@ -202,7 +202,7 @@
       const code = String(movie.code);
       const saved = state.saved.includes(code);
       const image = movie.poster_url
-        ? '<img src="' + escapeHTML(movie.poster_url) + '" alt="' + escapeHTML(movie.title) + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display=\'none\';this.parentElement.classList.add(\'poster-error\')">'
+        ? '<img src="' + escapeHTML(movie.poster_url) + '" alt="' + escapeHTML(movie.title) + '" loading="lazy" decoding="async" referrerpolicy="no-referrer">'
         : "";
       return '<article class="movie-card" data-code="' + escapeHTML(code) + '" style="animation-delay:' + Math.min(index * 35, 280) + 'ms">' +
         '<div class="poster-wrap">' + image +
@@ -212,6 +212,18 @@
         '</div><div class="movie-sub"><span>' + escapeHTML(movie.year || movie.genre || "FilmsIn") +
         (movie.genre ? " · " + escapeHTML(movie.genre) : "") + '</span><span>' + Number(movie.views || 0) + ' ko‘rish</span></div></div></article>';
     }).join("");
+    grid.querySelectorAll(".poster-wrap img").forEach(image => {
+      image.addEventListener("error", () => {
+        if (image.dataset.fallbackTried) {
+          image.style.display = "none";
+          image.parentElement.classList.add("poster-error");
+          return;
+        }
+        image.dataset.fallbackTried = "1";
+        const card = image.closest(".movie-card");
+        image.src = apiUrl("/api/movies/" + encodeURIComponent(card.dataset.code) + "/poster?refresh=1");
+      });
+    });
   }
 
   function updateHero() {
