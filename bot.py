@@ -4,6 +4,7 @@ import contextlib
 import html
 import hashlib
 import secrets
+import re
 import logging
 import os
 import time
@@ -822,6 +823,30 @@ async def start_command(
             translated(await user_language(message.from_user.id), "👋 Salom! Kino <b>kodini</b> yoki <b>nomini</b> yuboring.", "👋 Привет! Отправьте <b>код</b> или <b>название</b> фильма.", "👋 Hello! Send a movie <b>code</b> or <b>title</b>."),
             reply_markup=menu(message.from_user.id),
         )
+
+
+@public.message(Command("site"))
+async def site_profile_link(message: Message):
+    row = await db.one("SELECT registered, language FROM users WHERE id=?", message.from_user.id)
+    if not row or not row["registered"]:
+        await message.answer("Avval /start orqali ro'yxatdan o'ting.")
+        return
+    language = row["language"] or "uz"
+    raw_token = secrets.token_urlsafe(32)
+    await db.run(
+        "INSERT INTO web_login_tokens(token_hash, user_id, expires_at) VALUES(?, ?, ?)",
+        hashlib.sha256(raw_token.encode()).hexdigest(), message.from_user.id, time.time() + 600,
+    )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text=translated(language, "🌐 Saytda profilimni ochish", "🌐 Открыть профиль на сайте", "🌐 Open website profile"),
+            url=f"{FRONTEND_URL}/?login_token={raw_token}",
+        )
+    ]])
+    await message.answer(
+        translated(language, "Sayt profilingizga xavfsiz kirish havolasi (10 daqiqa amal qiladi):", "Безопасная ссылка для входа в профиль на сайте (действует 10 минут):", "Your secure website profile login link (valid for 10 minutes):"),
+        reply_markup=keyboard,
+    )
 
 
 @public.message(F.text == TOP)
