@@ -713,16 +713,13 @@ async def choose_language(callback: CallbackQuery, state: FSMContext):
         "last_name=excluded.last_name, name=excluded.name, active=1",
         user.id, user.full_name, language, user.username or "", user.first_name or "", user.last_name or "",
     )
-    await state.set_state(Registration.phone)
-    labels = {"uz": "📱 Telefon raqamimni yuborish", "ru": "📱 Отправить номер телефона", "en": "📱 Share my phone number"}
-    prompts = {"uz": "Davom etish uchun telefon raqamingizni tugma orqali yuboring.", "ru": "Отправьте номер телефона с помощью кнопки ниже.", "en": "Please share your phone number using the button below."}
+    await state.clear()
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer(
-        prompts[language],
-        reply_markup=ReplyKeyboardMarkup(
-            keyboard=[[KeyboardButton(text=labels[language], request_contact=True)]],
-            resize_keyboard=True, one_time_keyboard=True,
-        ),
+        translated(language, "Til saqlandi. Kino kodini yoki nomini yuboring. Profilni ulash uchun saytdagi Profil bo‘limidan kontakt yuboring.",
+                   "Язык сохранён. Отправьте код или название фильма. Чтобы связать профиль, поделитесь контактом в разделе Профиль на сайте.",
+                   "Language saved. Send a movie code or title. To link your profile, share your contact from the website Profile section."),
+        reply_markup=menu(user.id),
     )
     await callback.answer()
 
