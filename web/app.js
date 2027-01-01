@@ -225,6 +225,7 @@
     const botUrl = movie.telegram_url || (BOT_USERNAME
       ? "https://t.me/" + BOT_USERNAME + "?start=" + movie.code
       : "");
+    if (state.sessionToken) fetch(apiUrl("/api/me/history"), { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken }, body: JSON.stringify({ code: movie.code }) }).catch(() => {});
     const watch = $("#watchTelegram");
     watch.href = botUrl || "https://t.me/";
     watch.onclick = (event) => {
@@ -346,6 +347,9 @@
     panel.setAttribute("aria-hidden", "false");
     const host = $("#telegramLogin");
     host.innerHTML = "";
+    host.hidden = false;
+    $("#profileDetails").hidden = true;
+    if (state.sessionToken) { syncProfileData(); return; }
     if (!BOT_USERNAME) {
       $("#profileHint").textContent = "Bot username konfiguratsiyada topilmadi.";
       return;
@@ -370,11 +374,14 @@
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || data.error || "Telegram profilingiz topilmadi. Avval botda ro'yxatdan o'ting.");
+      state.sessionToken = data.session_token || "";
+      if (state.sessionToken) sessionStorage.setItem("filmsin:session", state.sessionToken);
       const user = data.user;
-      $("#telegramLogin").hidden = true;
-      $("#profileHint").textContent = "Telegram profilingiz FilmsIn bilan bog'landi.";
-      $("#profileDetails").hidden = false;
-      $("#profileDetails").innerHTML = '<div class="profile-identity"><div class="profile-avatar">' + escapeHTML((user.first_name || user.name || "F").slice(0,1).toUpperCase()) + '</div><div><strong>' + escapeHTML(user.name || "FilmsIn foydalanuvchisi") + '</strong><small>@' + escapeHTML(user.username || "telegram") + '</small></div></div><dl><div><dt>Telefon</dt><dd>' + escapeHTML(user.phone || "—") + '</dd></div><div><dt>Til</dt><dd>' + escapeHTML(({uz:"O‘zbekcha",ru:"Русский",en:"English"})[user.language] || "O‘zbekcha") + '</dd></div><div><dt>Telegram ID</dt><dd>' + escapeHTML(user.id) + '</dd></div></dl>';
+      const saved = await fetch(apiUrl("/api/me/saved"), { headers: { "Authorization": "Bearer " + state.sessionToken } }).then(r => r.json()).catch(() => ({ items: [] }));
+      state.saved = Array.isArray(saved.items) ? saved.items : state.saved;
+      saveSavedLocalOnly();
+      showProfileDetails(user);
+      renderMovies();
     } catch (error) {
       showToast(error.message || "Kirishda xatolik yuz berdi.");
     }
@@ -417,4 +424,5 @@
   if (BOT_USERNAME) $("#telegramLink").href = "https://t.me/" + BOT_USERNAME;
   loadGenres();
   loadMovies();
+  if (state.sessionToken) syncProfileData();
 })();
