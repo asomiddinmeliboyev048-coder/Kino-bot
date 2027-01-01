@@ -390,8 +390,8 @@
       if (state.sessionToken) sessionStorage.setItem("filmsin:session", state.sessionToken);
       const user = data.user;
       const saved = await fetch(apiUrl("/api/me/saved"), { headers: { "Authorization": "Bearer " + state.sessionToken } }).then(r => r.json()).catch(() => ({ items: [] }));
-      state.saved = Array.isArray(saved.items) ? saved.items : state.saved;
-      saveSavedLocalOnly();
+      state.saved = [...new Set([...state.saved, ...(Array.isArray(saved.items) ? saved.items : [])])];
+      saveSaved();
       showProfileDetails(user);
       renderMovies();
     } catch (error) {
