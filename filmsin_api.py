@@ -279,7 +279,7 @@ async def saved_movies(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="Saqlangan kino kodlari noto'g'ri")
     await db.run("DELETE FROM saved_movies WHERE user_id=?", user_id)
     for code in normalized:
-        await db.run("INSERT OR IGNORE INTO saved_movies(user_id, movie_code) SELECT ?, code FROM movies WHERE code=?", user_id, code)
+        await db.run("INSERT INTO saved_movies(user_id, movie_code) SELECT ?, code FROM movies WHERE code=? ON CONFLICT(user_id, movie_code) DO NOTHING", user_id, code)
     return web.json_response({"status": "ok", "count": len(normalized)})
 
 
