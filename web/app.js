@@ -454,8 +454,8 @@
     host.hidden = false;
     $("#profileDetails").hidden = true;
     if (state.sessionToken) { syncProfileData(); return; }
-    $("#profileHint").textContent = "Telegramda ro'yxatdan o'tgan telefon raqamingizni kiriting. Tasdiqlash aynan o'sha Telegram akkauntida amalga oshadi.";
-    host.innerHTML = '<form class="phone-login-form" id="phoneLoginForm"><label for="phoneLoginInput">Telefon raqami</label><input id="phoneLoginInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="+998 90 123 45 67" required><button class="btn btn-gold" type="submit">Telegram orqali tasdiqlash ↗</button><p>Raqamingiz botdagi tasdiqlangan raqam bilan mos bo‘lishi kerak.</p></form>';
+    $("#profileHint").textContent = "Telefon raqamingizni kiriting. Botga o'tib, aynan shu raqamli Telegram akkauntingizdan kontakt yuboring. Shundan keyin profilingiz yaratiladi.";
+    host.innerHTML = '<form class="phone-login-form" id="phoneLoginForm"><label for="phoneLoginInput">Telefon raqami</label><input id="phoneLoginInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="+998 90 123 45 67" required><button class="btn btn-gold" type="submit">Telegram orqali tasdiqlash ↗</button><p>Masalan: +998 90 123 45 67. Telegram kontakt yuborilgandan keyin profilingiz saqlanadi.</p></form>';
     $("#phoneLoginForm").addEventListener("submit", startPhoneVerification);
   }
 
@@ -473,7 +473,7 @@
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || data.error || "Tasdiqlashni boshlashda xatolik.");
-      host.innerHTML = '<div class="phone-verification-pending"><strong>Telegramda tasdiqlang</strong><p>Quyidagi tugmani bosing, bot ochilgach telefon raqamingizni Telegram tugmasi orqali yuboring.</p><a class="btn btn-gold" href="' + escapeHTML(data.bot_url) + '" target="_blank" rel="noopener">Telegram botni ochish ↗</a><small>Havola 5 daqiqa amal qiladi. Tasdiqlangach profilingiz avtomatik ochiladi.</small></div>';
+      host.innerHTML = '<div class="phone-verification-pending"><strong>Telegram orqali ro‘yxatdan o‘ting</strong><p>Botni oching va telefon raqamingizni Telegram tugmasi orqali yuboring. Profil faqat kontakt yuborilgandan keyin yaratiladi.</p><a class="btn btn-gold" href="' + escapeHTML(data.bot_url) + '" target="_blank" rel="noopener">Telegram botni ochish ↗</a><small>Havola 5 daqiqa amal qiladi. Tasdiqlangach profilingiz avtomatik ochiladi.</small></div>';
       pollPhoneVerification(data.token);
     } catch (error) {
       showToast(error.message || "Tasdiqlashda xatolik yuz berdi.");
