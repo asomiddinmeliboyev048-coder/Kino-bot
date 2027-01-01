@@ -70,7 +70,8 @@ class Database:
             nonlocal index
             index += 1
             return "$" + str(index)
-        return re.sub(r"\?", replace, sql)
+        sql = sql.replace("date(joined, '+5 hours') = date('now', '+5 hours')", "(joined::timestamptz AT TIME ZONE 'Asia/Tashkent')::date = (now() AT TIME ZONE 'Asia/Tashkent')::date")
+        return re.sub(r"\\?", replace, sql)
 
     async def open(self, path: str):
         database_url = os.getenv("DATABASE_URL", "").strip()
