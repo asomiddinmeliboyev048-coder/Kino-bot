@@ -127,3 +127,17 @@ body{background:radial-gradient(ellipse at 80% -15%,#252a33 0,transparent 34%),v
  .search-section .search-submit{padding:0 11px;font-size:10px}
  .detail-stream{max-height:32vh}
 }
+
+
+/* Phone-first Telegram account verification */
+.phone-login-form{display:grid;gap:10px;margin-top:18px}
+.phone-login-form label{font-size:11px;color:#aeb2bb}
+.phone-login-form input{width:100%;box-sizing:border-box;padding:13px 14px;border:1px solid #343a45;border-radius:9px;background:#0b0e13;color:#f7f8fa;font:500 14px "DM Sans",sans-serif;outline:none}
+.phone-login-form input:focus{border-color:#aeb4bf;box-shadow:0 0 0 3px #ffffff12}
+.phone-login-form .btn{width:100%;min-height:44px;cursor:pointer}
+.phone-login-form .btn:disabled{opacity:.6;cursor:wait}
+.phone-login-form p,.phone-verification-pending p{margin:0;color:#858b96;font-size:10px;line-height:1.6}
+.phone-verification-pending{display:grid;gap:12px;margin-top:20px}
+.phone-verification-pending strong{font:700 17px Outfit,sans-serif;color:#f7f8fa}
+.phone-verification-pending .btn{display:flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none}
+.phone-verification-pending small{color:#858b96;font-size:10px;line-height:1.6}
