@@ -2,6 +2,8 @@
 import asyncio
 import contextlib
 import html
+import hashlib
+import secrets
 import logging
 import os
 import time
@@ -46,6 +48,9 @@ if not STORAGE_CHANNEL_ID:
 DB_PATH = os.getenv("DB_PATH", "data/kino.db")
 Path(DB_PATH).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
 PORT = int(os.getenv("PORT", "10000"))
+FRONTEND_URL = os.getenv("FRONTEND_URL", "https://filmsin.vercel.app").strip().rstrip("/")
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 
 TOP = "🔥 Top 10"
 ADD = "➕ Kino qo'shish"
@@ -106,6 +111,11 @@ class Database:
                 is_featured INTEGER NOT NULL DEFAULT 0, video_url TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS channels(chat_id INTEGER PRIMARY KEY, title TEXT, url TEXT);
+            CREATE TABLE IF NOT EXISTS web_login_tokens(
+                token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+                expires_at REAL NOT NULL, consumed_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
             CREATE TABLE IF NOT EXISTS saved_movies(
                 user_id INTEGER NOT NULL, movie_code INTEGER NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -580,7 +590,7 @@ async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, p
 async def skip_movie_poster(message: Message, state: FSMContext):
     await state.update_data(poster_url="")
     await state.set_state(AddMovie.stream)
-    await message.answer("🌐 Saytda to'g'ridan-to'g'ri ko'rish uchun MP4 video URL yuboring yoki /skip yozing.")
+    await message.answer("🌐 Saytda ko'rish uchun to'g'ridan-to'g'ri MP4 URL yoki Cloudflare Stream video ID/havolasini yuboring. /skip — o'tkazish.")
 
 
 @admin.message(AddMovie.poster, F.text)
@@ -591,7 +601,45 @@ async def receive_movie_poster(message: Message, state: FSMContext):
         return
     await state.update_data(poster_url=url[:1000])
     await state.set_state(AddMovie.stream)
-    await message.answer("🌐 Saytda to'g'ridan-to'g'ri ko'rish uchun MP4 video URL yuboring yoki /skip yozing.")
+    await message.answer("🌐 Saytda ko'rish uchun to'g'ridan-to'g'ri MP4 URL yoki Cloudflare Stream video ID/havolasini yuboring. /skip — o'tkazish.")
+
+
+def cloudflare_stream_uid(value: str) -> str:
+    value = value.strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{32}", value):
+        return value
+    match = re.search(
+        r"(?:iframe\.videodelivery\.net|customer-[A-Za-z0-9-]+\.cloudflarestream\.com)/([A-Za-z0-9_-]{32})",
+        value,
+        re.IGNORECASE,
+    )
+    return match.group(1) if match else ""
+
+
+async def import_video_to_cloudflare(url: str, title: str) -> tuple[str, str]:
+    """Import a public video URL into Cloudflare Stream when credentials are configured."""
+    existing_uid = cloudflare_stream_uid(url)
+    if existing_uid:
+        return existing_uid, "Cloudflare Stream video ID qabul qilindi."
+    if not (CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID):
+        return url, "Cloudflare import sozlanmagan; video MP4 havolasi sifatida saqlandi."
+    import aiohttp
+    endpoint = f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/stream/copy"
+    headers = {"Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}", "Content-Type": "application/json"}
+    payload = {"url": url, "meta": {"name": title[:200]}, "requireSignedURLs": False}
+    try:
+        timeout = aiohttp.ClientTimeout(total=25)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(endpoint, headers=headers, json=payload) as response:
+                result = await response.json(content_type=None)
+                uid = (result.get("result") or {}).get("uid") if isinstance(result, dict) else None
+                if response.status in (200, 201) and uid:
+                    return str(uid), "Cloudflare Stream'ga import boshlandi. Video tayyor bo'lishi uchun biroz vaqt kerak bo'lishi mumkin."
+                logging.error("Cloudflare Stream import failed: status=%s response=%s", response.status, result)
+                return url, "Cloudflare import muvaffaqiyatsiz bo'ldi; MP4 havola saqlandi. URL ochiq va to'g'ridan-to'g'ri MP4 ekanini tekshiring."
+    except Exception:
+        logging.exception("Cloudflare Stream import request failed")
+        return url, "Cloudflare bilan ulanishda xatolik; MP4 havola saqlandi."
 
 
 @admin.message(AddMovie.stream, Command("skip"))
@@ -607,7 +655,9 @@ async def receive_movie_stream(message: Message, state: FSMContext, bot: Bot):
         await message.answer("Video havolasi http:// yoki https:// bilan boshlanishi kerak. Yoki /skip yozing.")
         return
     data = await state.get_data()
-    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), url[:2000])
+    video_ref, stream_note = await import_video_to_cloudflare(url, data.get("title", "FilmsIn video"))
+    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), video_ref[:2000])
+    await message.answer(stream_note)
 
 @admin.message(DeleteMovie.code, F.text)
 async def delete_movie_finish(message: Message, state: FSMContext):
@@ -710,12 +760,27 @@ async def complete_registration(message: Message, state: FSMContext, bot: Bot):
     registration_data = await state.get_data()
     pending_code = int(registration_data.get("pending_code") or 0)
     await state.clear()
+    raw_login_token = secrets.token_urlsafe(32)
+    await db.run(
+        "INSERT INTO web_login_tokens(token_hash, user_id, expires_at) VALUES(?, ?, ?)",
+        hashlib.sha256(raw_login_token.encode()).hexdigest(), user.id, time.time() + 600,
+    )
+    site_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text=translated(language, "🌐 Saytda profilimni ochish", "🌐 Открыть мой профиль на сайте", "🌐 Open my website profile"),
+            url=f"{FRONTEND_URL}/?login_token={raw_login_token}",
+        )
+    ]])
     messages = {
-        "uz": "✅ Ro'yxatdan o'tdingiz! FilmsIn.uz saytida ham shu Telegram profilingiz bilan avtomatik tanilasiz.",
-        "ru": "✅ Регистрация завершена! На FilmsIn.uz будет доступен этот же профиль Telegram.",
-        "en": "✅ Registration complete! The same Telegram profile will be available on FilmsIn.uz.",
+        "uz": "✅ Ro'yxatdan o'tdingiz! Telegram profilingiz tasdiqlandi. Saytda ham shu profilni ochish uchun quyidagi tugmani bosing (havola 10 daqiqa amal qiladi).",
+        "ru": "✅ Регистрация завершена! Нажмите кнопку ниже, чтобы открыть этот профиль на сайте (ссылка действует 10 минут).",
+        "en": "✅ Registration complete! Tap below to open this profile on the website (link expires in 10 minutes).",
     }
     await message.answer(messages.get(language, messages["uz"]), reply_markup=menu(user.id))
+    await message.answer(
+        translated(language, "Saytdagi profilingiz:", "Ваш профиль на сайте:", "Your website profile:"),
+        reply_markup=site_keyboard,
+    )
     if pending_code and await subscription_gate(bot, user.id, pending_code):
         await send_movie(bot, user.id, pending_code)
 
