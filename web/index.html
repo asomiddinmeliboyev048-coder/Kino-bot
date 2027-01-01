@@ -33,13 +33,9 @@
     </aside>
 
     <main class="main-area" id="home">
-      <header class="topbar">
-        <div class="mobile-brand"><span class="brand-mark">F</span><strong>FilmsIn<span class="brand-dot">.uz</span></strong></div>
-        <div class="breadcrumb"><span>FilmsIn</span><i>/</i><strong id="currentSection">Bosh sahifa</strong></div>
-        <div class="top-actions">
-          <button class="top-search" id="focusSearch" aria-label="Qidiruv"><span>⌕</span><span>Film yoki kod qidiring...</span><kbd>/</kbd></button>
-          <button class="avatar" id="profileButton" aria-label="Profil">F</button>
-        </div>
+      <header class="topbar topbar-minimal" aria-label="Tezkor amallar">
+        <button class="icon-search-trigger" id="focusSearch" aria-label="Qidiruvni ochish" aria-expanded="false"><span>⌕</span></button>
+        <button class="avatar" id="profileButton" aria-label="Profil">F</button>
       </header>
 
       <section class="hero" id="hero">
@@ -59,7 +55,7 @@
         <div class="hero-index"><span>01</span><i></i><span>FILMSIN</span></div>
       </section>
 
-      <section class="search-section" id="searchSection">
+      <section class="search-section" id="searchSection" aria-label="Kino qidiruvi">
         <div class="search-heading"><div><span class="section-overline">KUTUBXONA</span><h2>O‘z filmingizni <em>toping.</em></h2></div><span class="catalog-count" id="catalogCount">Katalog yuklanmoqda...</span></div>
         <div class="search-panel">
           <label class="search-field"><span class="search-symbol">⌕</span><input id="searchInput" type="search" placeholder="Film nomini kiriting..." autocomplete="off"><kbd>ENTER</kbd></label>
@@ -102,7 +98,7 @@
     <article class="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
       <button class="modal-close" data-close-modal aria-label="Yopish">×</button>
       <div class="detail-cover" id="detailCover"><div class="detail-cover-shade"></div><span class="detail-code" id="detailCode">#000</span></div>
-      <div class="detail-content"><span class="section-overline">FILMSIN KINO KARTASI</span><h2 id="detailTitle">Film nomi</h2><div class="detail-meta" id="detailMeta"></div><p id="detailDescription"></p><video class="detail-video" id="detailVideo" controls playsinline preload="metadata" hidden></video><div class="detail-actions"><a class="btn btn-gold" id="watchTelegram" href="#" target="_blank" rel="noopener">▶ Telegram orqali ko‘rish</a><button class="btn btn-outline" id="saveMovie">♡ Saqlash</button></div></div>
+      <div class="detail-content"><span class="section-overline">FILMSIN KINO KARTASI</span><h2 id="detailTitle">Film nomi</h2><div class="detail-meta" id="detailMeta"></div><p id="detailDescription"></p><video class="detail-video" id="detailVideo" controls playsinline preload="metadata" hidden></video><iframe class="detail-stream" id="detailStream" title="Cloudflare Stream video" allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;" allowfullscreen loading="lazy" hidden></iframe><div class="detail-actions"><a class="btn btn-gold" id="watchTelegram" href="#" target="_blank" rel="noopener">▶ Telegram orqali ko‘rish</a><button class="btn btn-outline" id="saveMovie">♡ Saqlash</button></div></div>
     </article>
   </div>
   <section class="profile-panel" id="profilePanel" aria-hidden="true"><div class="profile-backdrop" data-close-profile></div><article class="profile-dialog" role="dialog" aria-modal="true" aria-labelledby="profileTitle"><button class="modal-close" data-close-profile aria-label="Yopish">×</button><span class="section-overline">FILMSIN ACCOUNT</span><h2 id="profileTitle">Shaxsiy profilingiz</h2><p id="profileHint">Telegram orqali kiring. Botda ro'yxatdan o'tgan profilingiz shu yerda ochiladi.</p><div id="telegramLogin"></div><div id="profileDetails" hidden></div></article></section>
