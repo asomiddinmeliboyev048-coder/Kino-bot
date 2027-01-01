@@ -18,7 +18,8 @@
     hasMore: false,
     selected: null,
     loading: false,
-    sessionToken: sessionStorage.getItem("filmsin:session") || ""
+    sessionToken: sessionStorage.getItem("filmsin:session") || "",
+    history: []
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -49,6 +50,8 @@
     $("#profileDetails").innerHTML = '<div class="profile-identity"><div class="profile-avatar">' + avatar + '</div><div><strong>' + escapeHTML(user.name || "FilmsIn foydalanuvchisi") + '</strong><small>@' + escapeHTML(user.username || "telegram") + '</small></div></div><dl><div><dt>Telefon</dt><dd>' + escapeHTML(user.phone || "—") + '</dd></div><div><dt>Til</dt><dd>' + escapeHTML(({uz:"O‘zbekcha",ru:"Русский",en:"English"})[user.language] || "O‘zbekcha") + '</dd></div><div><dt>Telegram ID</dt><dd>' + escapeHTML(user.id) + '</dd></div></dl><p class="profile-stats">Saqlangan kinolar: ' + state.saved.length + '</p>';
     $("#profileDetails").insertAdjacentHTML("beforeend", '<label class="profile-language-label" for="profileLanguage">Sayt tili</label><select id="profileLanguage"><option value="uz">O‘zbekcha</option><option value="ru">Русский</option><option value="en">English</option></select>');
     $("#profileLanguage").value = user.language || "uz";
+    const historyMarkup = state.history.length ? state.history.slice(0, 5).map(item => '<button class="profile-history-item" data-code="' + escapeHTML(String(item.movie_code).padStart(3, "0")) + '">' + escapeHTML(item.title || ("Kino #" + item.movie_code)) + '</button>').join("") : '<p class="profile-history-empty">Hali ko‘rilgan kinolar yo‘q.</p>';
+    $("#profileDetails").insertAdjacentHTML("beforeend", '<div class="profile-history"><strong>Oxirgi tomosha qilinganlar</strong>' + historyMarkup + '</div>');
   }
 
   async function syncProfileData() {
@@ -57,7 +60,9 @@
       const headers = { "Authorization": "Bearer " + state.sessionToken };
       const profile = await fetch(apiUrl("/api/me"), { headers }).then(r => { if (!r.ok) throw new Error("Session expired"); return r.json(); });
       const saved = await fetch(apiUrl("/api/me/saved"), { headers }).then(r => { if (!r.ok) throw new Error("Session expired"); return r.json(); });
+      const history = await fetch(apiUrl("/api/me/history"), { headers }).then(r => r.ok ? r.json() : ({ items: [] }));
       state.saved = Array.isArray(saved.items) ? saved.items : [];
+      state.history = Array.isArray(history.items) ? history.items : [];
       saveSavedLocalOnly(); renderMovies(); showProfileDetails(profile.user);
     } catch (error) { state.sessionToken = ""; sessionStorage.removeItem("filmsin:session"); }
   }
@@ -389,7 +394,10 @@
       state.sessionToken = data.session_token || "";
       if (state.sessionToken) sessionStorage.setItem("filmsin:session", state.sessionToken);
       const user = data.user;
-      const saved = await fetch(apiUrl("/api/me/saved"), { headers: { "Authorization": "Bearer " + state.sessionToken } }).then(r => r.json()).catch(() => ({ items: [] }));
+      const headers = { "Authorization": "Bearer " + state.sessionToken };
+      const saved = await fetch(apiUrl("/api/me/saved"), { headers }).then(r => r.json()).catch(() => ({ items: [] }));
+      const history = await fetch(apiUrl("/api/me/history"), { headers }).then(r => r.json()).catch(() => ({ items: [] }));
+      state.history = Array.isArray(history.items) ? history.items : [];
       state.saved = [...new Set([...state.saved, ...(Array.isArray(saved.items) ? saved.items : [])])];
       saveSaved();
       showProfileDetails(user);
