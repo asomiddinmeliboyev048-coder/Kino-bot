@@ -652,8 +652,8 @@ async def skip_movie_stream(message: Message, state: FSMContext, bot: Bot):
 @admin.message(AddMovie.stream, F.text)
 async def receive_movie_stream(message: Message, state: FSMContext, bot: Bot):
     url = message.text.strip()
-    if not url.startswith(("https://", "http://")):
-        await message.answer("Video havolasi http:// yoki https:// bilan boshlanishi kerak. Yoki /skip yozing.")
+    if not url.startswith(("https://", "http://")) and not cloudflare_stream_uid(url):
+        await message.answer("To'g'ridan-to'g'ri MP4 URL yoki Cloudflare Stream video ID yuboring. Yoki /skip yozing.")
         return
     data = await state.get_data()
     video_ref, stream_note = await import_video_to_cloudflare(url, data.get("title", "FilmsIn video"))
