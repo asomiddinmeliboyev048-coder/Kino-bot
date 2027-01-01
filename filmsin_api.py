@@ -91,6 +91,11 @@ async def _bot_username(request: web.Request) -> str:
         return ""
 
 
+def _poster_endpoint_url(request: web.Request, code: str) -> str:
+    scheme = request.headers.get("X-Forwarded-Proto", request.scheme).split(",")[0].strip()
+    return f"{scheme}://{request.host}/api/movies/{code}/poster-image"
+
+
 async def _auto_poster(request: web.Request, row, force: bool = False) -> str:
     """Find a conservative exact-title poster match from TMDB and cache it in the database."""
     existing = str(row["poster_url"] or "").strip()
@@ -173,7 +178,7 @@ async def list_movies(request: web.Request) -> web.Response:
     for row in rows:
         item = _movie_json(row, username)
         if row["poster_file_id"]:
-            item["poster_url"] = f"{request.scheme}://{request.host}/api/movies/{item['code']}/poster-image"
+            item["poster_url"] = _poster_endpoint_url(request, item["code"])
         elif not item["poster_url"]:
             item["poster_url"] = await _auto_poster(request, row)
         items.append(item)
@@ -219,7 +224,7 @@ async def get_movie(request: web.Request) -> web.Response:
     username = await _bot_username(request)
     movie = _movie_json(row, username)
     if row["poster_file_id"]:
-        movie["poster_url"] = f"{request.scheme}://{request.host}/api/movies/{movie['code']}/poster-image"
+        movie["poster_url"] = _poster_endpoint_url(request, movie["code"])
     elif not movie["poster_url"]:
         movie["poster_url"] = await _auto_poster(request, row)
     return web.json_response({"movie": movie})
