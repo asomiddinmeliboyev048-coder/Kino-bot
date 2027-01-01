@@ -18,7 +18,7 @@
     hasMore: false,
     selected: null,
     loading: false,
-    sessionToken: sessionStorage.getItem("filmsin:session") || "",
+    sessionToken: localStorage.getItem("filmsin:session") || "",
     history: []
   };
 
@@ -106,7 +106,7 @@
       if (!response.ok) throw new Error(data.message || data.error || "Saytga kirish havolasi eskirgan. Botdan yangi havola oling.");
       state.sessionToken = data.session_token || "";
       if (!state.sessionToken) throw new Error("Sayt sessiyasi yaratilmadi.");
-      sessionStorage.setItem("filmsin:session", state.sessionToken);
+      localStorage.setItem("filmsin:session", state.sessionToken);
       await syncProfileData();
       if (!state.sessionToken) throw new Error("Profil ma'lumotlari yuklanmadi. Sahifani yangilab, botdan /site havolasini qayta oling.");
       $("#profilePanel").classList.add("open");
@@ -127,7 +127,7 @@
       state.saved = Array.isArray(saved.items) ? saved.items : [];
       state.history = Array.isArray(history.items) ? history.items : [];
       saveSavedLocalOnly(); renderMovies(); showProfileDetails(profile.user);
-    } catch (error) { state.sessionToken = ""; sessionStorage.removeItem("filmsin:session"); }
+    } catch (error) { state.sessionToken = ""; localStorage.removeItem("filmsin:session"); }
   }
 
   function escapeHTML(value) {
