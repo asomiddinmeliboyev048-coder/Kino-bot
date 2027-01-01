@@ -92,6 +92,22 @@ class Database:
                 title TEXT,
                 url TEXT
             );
+            CREATE TABLE IF NOT EXISTS saved_movies(
+                user_id INTEGER NOT NULL,
+                movie_code INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(user_id, movie_code),
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY(movie_code) REFERENCES movies(code) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS watch_history(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                movie_code INTEGER NOT NULL,
+                watched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY(movie_code) REFERENCES movies(code) ON DELETE CASCADE
+            );
             CREATE INDEX IF NOT EXISTS idx_movies_norm ON movies(norm);
             CREATE INDEX IF NOT EXISTS idx_movies_views ON movies(views DESC);
             CREATE INDEX IF NOT EXISTS idx_users_active ON users(active);
