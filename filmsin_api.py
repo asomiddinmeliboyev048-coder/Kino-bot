@@ -72,7 +72,6 @@ def _movie_json(row, bot_username: str) -> dict:
         "year": row["year"],
         "duration": row["duration"] or "",
         "poster_url": row["poster_url"] or "",
-        "poster_file_id": row["poster_file_id"] or "",
         "video_url": row["video_url"] or "",
         "is_featured": bool(row["is_featured"]),
         "telegram_url": f"https://t.me/{bot_username}?start={code}" if bot_username else "",
@@ -173,7 +172,7 @@ async def list_movies(request: web.Request) -> web.Response:
     items = []
     for row in rows:
         item = _movie_json(row, username)
-        if item["poster_file_id"]:
+        if row["poster_file_id"]:
             item["poster_url"] = f"{request.scheme}://{request.host}/api/movies/{item['code']}/poster-image"
         elif not item["poster_url"]:
             item["poster_url"] = await _auto_poster(request, row)
@@ -219,7 +218,7 @@ async def get_movie(request: web.Request) -> web.Response:
 
     username = await _bot_username(request)
     movie = _movie_json(row, username)
-    if movie["poster_file_id"]:
+    if row["poster_file_id"]:
         movie["poster_url"] = f"{request.scheme}://{request.host}/api/movies/{movie['code']}/poster-image"
     elif not movie["poster_url"]:
         movie["poster_url"] = await _auto_poster(request, row)
@@ -523,9 +522,9 @@ def setup_api_routes(app: web.Application, database, bot) -> None:
     app.router.add_route("*", "/api/me/saved", saved_movies)
     app.router.add_route("*", "/api/me/history", watch_history)
     app.router.add_get("/api/movies", list_movies)
-    app.router.add_get("/api/movies/{code}", get_movie)
-    app.router.add_get("/api/movies/{code}/poster-image", movie_poster_image)
     app.router.add_get("/api/movies/latest", latest_movie)
+    app.router.add_get("/api/movies/{code}/poster-image", movie_poster_image)
+    app.router.add_get("/api/movies/{code}", get_movie)
     app.router.add_get("/api/movies/{code}/poster", refresh_movie_poster)
     app.router.add_get("/api/genres", list_genres)
     app.router.add_patch("/api/admin/movies/{code}", update_movie_metadata)
