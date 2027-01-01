@@ -24,7 +24,7 @@ PUBLIC_FIELDS = {
 CODE_RE = re.compile(r"^[1-9][0-9]{2}$")
 
 def _phone_digits(value: str) -> str:
-    return re.sub(r"\\D", "", str(value or ""))
+    return re.sub(r"\D", "", str(value or ""))
 
 
 def _normalize(value: str) -> str:
