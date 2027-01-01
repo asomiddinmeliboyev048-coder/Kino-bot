@@ -85,6 +85,47 @@ async def _bot_username(request: web.Request) -> str:
         return ""
 
 
+async def _auto_poster(request: web.Request, row) -> str:
+    """Find a conservative exact-title poster match from TMDB and cache it in SQLite."""
+    existing = str(row["poster_url"] or "").strip()
+    if existing:
+        return existing
+    api_key = os.getenv("TMDB_API_KEY", "").strip()
+    if not api_key:
+        return ""
+    cache = request.app.setdefault("poster_cache", {})
+    code = int(row["code"])
+    if code in cache:
+        return cache[code]
+    import aiohttp
+    title = str(row["title"] or "").strip()
+    params = {"api_key": api_key, "query": title, "include_adult": "false", "language": "en-US"}
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
+            async with session.get("https://api.themoviedb.org/3/search/movie", params=params) as response:
+                if response.status != 200:
+                    cache[code] = ""
+                    return ""
+                data = await response.json()
+        def clean(value):
+            return re.sub(r"[^a-z0-9]+", "", _normalize(str(value or "")))
+        wanted = clean(title)
+        year = str(row["year"] or "")
+        candidates = data.get("results", [])
+        match = next((item for item in candidates if wanted and wanted in {clean(item.get("title")), clean(item.get("original_title"))}
+                      and (not year or not item.get("release_date") or str(item["release_date"])[:4] == year)
+                      and item.get("poster_path")), None)
+        poster = "https://image.tmdb.org/t/p/w780" + match["poster_path"] if match else ""
+        cache[code] = poster
+        if poster:
+            await request.app["database"].run("UPDATE movies SET poster_url=? WHERE code=? AND COALESCE(poster_url, '')=''", poster, code)
+        return poster
+    except Exception:
+        logging.exception("Automatic poster lookup failed for movie %s", code)
+        cache[code] = ""
+        return ""
+
+
 async def list_movies(request: web.Request) -> web.Response:
     db = request.app["database"]
     search = request.query.get("search", "").strip()[:100]
@@ -117,8 +158,14 @@ async def list_movies(request: web.Request) -> web.Response:
         *params, limit, offset,
     )
     username = await _bot_username(request)
+    items = []
+    for row in rows:
+        item = _movie_json(row, username)
+        if not item["poster_url"]:
+            item["poster_url"] = await _auto_poster(request, row)
+        items.append(item)
     return web.json_response({
-        "items": [_movie_json(row, username) for row in rows],
+        "items": items,
         "pagination": {
             "total": int(total_row["total"]),
             "limit": limit,
@@ -142,7 +189,10 @@ async def get_movie(request: web.Request) -> web.Response:
         raise web.HTTPNotFound(text="Kino topilmadi")
 
     username = await _bot_username(request)
-    return web.json_response({"movie": _movie_json(row, username)})
+    movie = _movie_json(row, username)
+    if not movie["poster_url"]:
+        movie["poster_url"] = await _auto_poster(request, row)
+    return web.json_response({"movie": movie})
 
 
 async def list_genres(request: web.Request) -> web.Response:
