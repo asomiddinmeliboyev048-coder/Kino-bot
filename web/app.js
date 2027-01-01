@@ -17,7 +17,9 @@
     total: 0,
     hasMore: false,
     selected: null,
-    loading: false
+    loading: false,
+    sessionToken: sessionStorage.getItem("filmsin:session") || "",
+    history: []
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -35,6 +37,34 @@
 
   function saveSaved() {
     localStorage.setItem("filmsin:saved", JSON.stringify(state.saved));
+    if (state.sessionToken) fetch(apiUrl("/api/me/saved"), { method: "PUT", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken }, body: JSON.stringify({ codes: state.saved }) }).catch(() => {});
+  }
+
+  function saveSavedLocalOnly() { localStorage.setItem("filmsin:saved", JSON.stringify(state.saved)); }
+
+  function showProfileDetails(user) {
+    $("#telegramLogin").hidden = true;
+    $("#profileHint").textContent = "Telegram profilingiz FilmsIn bilan bog‘langan.";
+    $("#profileDetails").hidden = false;
+    const avatar = user.avatar_url ? '<img src="' + escapeHTML(user.avatar_url) + '" alt="Profil rasmi">' : escapeHTML((user.first_name || user.name || "F").slice(0, 1).toUpperCase());
+    $("#profileDetails").innerHTML = '<div class="profile-identity"><div class="profile-avatar">' + avatar + '</div><div><strong>' + escapeHTML(user.name || "FilmsIn foydalanuvchisi") + '</strong><small>@' + escapeHTML(user.username || "telegram") + '</small></div></div><dl><div><dt>Telefon</dt><dd>' + escapeHTML(user.phone || "—") + '</dd></div><div><dt>Til</dt><dd>' + escapeHTML(({uz:"O‘zbekcha",ru:"Русский",en:"English"})[user.language] || "O‘zbekcha") + '</dd></div><div><dt>Telegram ID</dt><dd>' + escapeHTML(user.id) + '</dd></div></dl><p class="profile-stats">Saqlangan kinolar: ' + state.saved.length + '</p>';
+    $("#profileDetails").insertAdjacentHTML("beforeend", '<label class="profile-language-label" for="profileLanguage">Sayt tili</label><select id="profileLanguage"><option value="uz">O‘zbekcha</option><option value="ru">Русский</option><option value="en">English</option></select>');
+    $("#profileLanguage").value = user.language || "uz";
+    const historyMarkup = state.history.length ? state.history.slice(0, 5).map(item => '<button class="profile-history-item" data-code="' + escapeHTML(String(item.movie_code).padStart(3, "0")) + '">' + escapeHTML(item.title || ("Kino #" + item.movie_code)) + '</button>').join("") : '<p class="profile-history-empty">Hali ko‘rilgan kinolar yo‘q.</p>';
+    $("#profileDetails").insertAdjacentHTML("beforeend", '<div class="profile-history"><strong>Oxirgi tomosha qilinganlar</strong>' + historyMarkup + '</div>');
+  }
+
+  async function syncProfileData() {
+    if (!state.sessionToken) return;
+    try {
+      const headers = { "Authorization": "Bearer " + state.sessionToken };
+      const profile = await fetch(apiUrl("/api/me"), { headers }).then(r => { if (!r.ok) throw new Error("Session expired"); return r.json(); });
+      const saved = await fetch(apiUrl("/api/me/saved"), { headers }).then(r => { if (!r.ok) throw new Error("Session expired"); return r.json(); });
+      const history = await fetch(apiUrl("/api/me/history"), { headers }).then(r => r.ok ? r.json() : ({ items: [] }));
+      state.saved = Array.isArray(saved.items) ? saved.items : [];
+      state.history = Array.isArray(history.items) ? history.items : [];
+      saveSavedLocalOnly(); renderMovies(); showProfileDetails(profile.user);
+    } catch (error) { state.sessionToken = ""; sessionStorage.removeItem("filmsin:session"); }
   }
 
   function escapeHTML(value) {
@@ -199,6 +229,11 @@
       '<span' + (i === 0 ? ' class="gold"' : '') + '>' + escapeHTML(item) + '</span>'
     ).join("");
     $("#detailDescription").textContent = movie.description || "Ushbu film haqida tavsif hozircha kiritilmagan.";
+    const player = $("#detailVideo");
+    player.pause();
+    player.removeAttribute("src");
+    player.hidden = !movie.video_url;
+    if (movie.video_url) { player.src = movie.video_url; player.load(); }
     const botUrl = movie.telegram_url || (BOT_USERNAME
       ? "https://t.me/" + BOT_USERNAME + "?start=" + movie.code
       : "");
@@ -217,6 +252,8 @@
   }
 
   function closeModal() {
+    const player = $("#detailVideo");
+    if (player) { player.pause(); player.removeAttribute("src"); }
     $("#movieModal").classList.remove("open");
     $("#movieModal").setAttribute("aria-hidden", "true");
     document.body.style.overflow = "";
@@ -306,6 +343,10 @@
     if (event.target.closest("[data-close-modal]")) closeModal();
   });
 
+  $("#detailVideo").addEventListener("play", () => {
+    if (state.sessionToken && state.selected) fetch(apiUrl("/api/me/history"), { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken }, body: JSON.stringify({ code: state.selected.code }) }).catch(() => {});
+  });
+
   $("#searchButton").addEventListener("click", performSearch);
   $("#searchInput").addEventListener("keydown", event => {
     if (event.key === "Enter") performSearch();
@@ -317,8 +358,77 @@
     event.target.value = event.target.value.replace(/\D/g, "").slice(0, 3);
   });
   $("#focusSearch").addEventListener("click", () => setPage("search"));
-  $("#mobileProfile").addEventListener("click", () => showToast("Profil imkoniyati keyingi bosqichda qo‘shiladi."));
-  $("#profileButton").addEventListener("click", () => showToast("Profil imkoniyati keyingi bosqichda qo‘shiladi."));
+  function openProfile() {
+    const panel = $("#profilePanel");
+    panel.classList.add("open");
+    panel.setAttribute("aria-hidden", "false");
+    const host = $("#telegramLogin");
+    host.innerHTML = "";
+    host.hidden = false;
+    $("#profileDetails").hidden = true;
+    if (state.sessionToken) { syncProfileData(); return; }
+    if (!BOT_USERNAME) {
+      $("#profileHint").textContent = "Bot username konfiguratsiyada topilmadi.";
+      return;
+    }
+    const script = document.createElement("script");
+    script.async = true;
+    script.src = "https://telegram.org/js/telegram-widget.js?22";
+    script.setAttribute("data-telegram-login", BOT_USERNAME);
+    script.setAttribute("data-size", "large");
+    script.setAttribute("data-radius", "8");
+    script.setAttribute("data-request-access", "write");
+    script.setAttribute("data-onauth", "onFilmsInTelegramAuth(user)");
+    host.appendChild(script);
+  }
+
+  window.onFilmsInTelegramAuth = async (telegramUser) => {
+    try {
+      const response = await fetch(apiUrl("/api/auth/telegram"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify(telegramUser)
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || data.error || "Telegram profilingiz topilmadi. Avval botda ro'yxatdan o'ting.");
+      state.sessionToken = data.session_token || "";
+      if (state.sessionToken) sessionStorage.setItem("filmsin:session", state.sessionToken);
+      const user = data.user;
+      const headers = { "Authorization": "Bearer " + state.sessionToken };
+      const saved = await fetch(apiUrl("/api/me/saved"), { headers }).then(r => r.json()).catch(() => ({ items: [] }));
+      const history = await fetch(apiUrl("/api/me/history"), { headers }).then(r => r.json()).catch(() => ({ items: [] }));
+      state.history = Array.isArray(history.items) ? history.items : [];
+      state.saved = [...new Set([...state.saved, ...(Array.isArray(saved.items) ? saved.items : [])])];
+      saveSaved();
+      showProfileDetails(user);
+      renderMovies();
+    } catch (error) {
+      showToast(error.message || "Kirishda xatolik yuz berdi.");
+    }
+  };
+
+  document.addEventListener("change", async event => {
+    if (event.target.id !== "profileLanguage" || !state.sessionToken) return;
+    try {
+      const response = await fetch(apiUrl("/api/me/language"), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + state.sessionToken },
+        body: JSON.stringify({ language: event.target.value })
+      });
+      if (!response.ok) throw new Error("Tilni saqlab bo‘lmadi");
+      showToast("Til sozlamasi saqlandi.");
+    } catch (error) { showToast(error.message); }
+  });
+
+  function closeProfile() {
+    $("#profilePanel").classList.remove("open");
+    $("#profilePanel").setAttribute("aria-hidden", "true");
+  }
+  $("#mobileProfile").addEventListener("click", openProfile);
+  $("#profileButton").addEventListener("click", openProfile);
+  document.addEventListener("click", event => {
+    if (event.target.closest("[data-close-profile]")) closeProfile();
+  });
   $("#heroExplore").addEventListener("click", () => $("#genresSection").scrollIntoView({ behavior: "smooth" }));
   $("#clearFilters").addEventListener("click", () => {
     state.genre = "";
@@ -347,4 +457,5 @@
   if (BOT_USERNAME) $("#telegramLink").href = "https://t.me/" + BOT_USERNAME;
   loadGenres();
   loadMovies();
+  if (state.sessionToken) syncProfileData();
 })();

@@ -70,7 +70,15 @@ class Database:
                 id INTEGER PRIMARY KEY,
                 name TEXT,
                 joined TEXT DEFAULT CURRENT_TIMESTAMP,
-                active INTEGER DEFAULT 1
+                active INTEGER DEFAULT 1,
+                language TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '',
+                username TEXT NOT NULL DEFAULT '',
+                first_name TEXT NOT NULL DEFAULT '',
+                last_name TEXT NOT NULL DEFAULT '',
+                photo_file_id TEXT NOT NULL DEFAULT '',
+                photo_url TEXT NOT NULL DEFAULT '',
+                registered INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS movies(
                 code INTEGER PRIMARY KEY,
@@ -85,10 +93,41 @@ class Database:
                 title TEXT,
                 url TEXT
             );
+            CREATE TABLE IF NOT EXISTS saved_movies(
+                user_id INTEGER NOT NULL,
+                movie_code INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(user_id, movie_code),
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY(movie_code) REFERENCES movies(code) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS watch_history(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                movie_code INTEGER NOT NULL,
+                watched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY(movie_code) REFERENCES movies(code) ON DELETE CASCADE
+            );
             CREATE INDEX IF NOT EXISTS idx_movies_norm ON movies(norm);
             CREATE INDEX IF NOT EXISTS idx_movies_views ON movies(views DESC);
             CREATE INDEX IF NOT EXISTS idx_users_active ON users(active);
         """)
+        # Safe additive user migration: existing users and movie records remain intact.
+        user_columns = {row["name"] for row in await (await self.conn.execute("PRAGMA table_info(users)")).fetchall()}
+        user_migrations = {
+            "language": "ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT ''",
+            "phone": "ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''",
+            "username": "ALTER TABLE users ADD COLUMN username TEXT NOT NULL DEFAULT ''",
+            "first_name": "ALTER TABLE users ADD COLUMN first_name TEXT NOT NULL DEFAULT ''",
+            "last_name": "ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT ''",
+            "photo_file_id": "ALTER TABLE users ADD COLUMN photo_file_id TEXT NOT NULL DEFAULT ''",
+            "photo_url": "ALTER TABLE users ADD COLUMN photo_url TEXT NOT NULL DEFAULT ''",
+            "registered": "ALTER TABLE users ADD COLUMN registered INTEGER NOT NULL DEFAULT 0",
+        }
+        for column, statement in user_migrations.items():
+            if column not in user_columns:
+                await self.conn.execute(statement)
         # Safe additive migration: keep all existing movie records and bot workflows.
         existing_columns = {
             row["name"] for row in await (await self.conn.execute("PRAGMA table_info(movies)")).fetchall()
@@ -100,6 +139,7 @@ class Database:
             "duration": "ALTER TABLE movies ADD COLUMN duration TEXT NOT NULL DEFAULT ''",
             "poster_url": "ALTER TABLE movies ADD COLUMN poster_url TEXT NOT NULL DEFAULT ''",
             "is_featured": "ALTER TABLE movies ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0",
+            "video_url": "ALTER TABLE movies ADD COLUMN video_url TEXT NOT NULL DEFAULT ''",
         }
         for column, statement in migrations.items():
             if column not in existing_columns:
@@ -127,6 +167,16 @@ class Database:
 
 
 db = Database()
+
+
+async def user_language(user_id: int) -> str:
+    row = await db.one("SELECT language FROM users WHERE id=?", user_id)
+    value = row["language"] if row else "uz"
+    return value if value in {"uz", "ru", "en"} else "uz"
+
+
+def translated(language: str, uz: str, ru: str, en: str) -> str:
+    return {"uz": uz, "ru": ru, "en": en}.get(language, uz)
 
 
 def normalize(value: str) -> str:
@@ -243,6 +293,12 @@ class AddMovie(StatesGroup):
     year = State()
     duration = State()
     poster = State()
+    stream = State()
+
+
+class Registration(StatesGroup):
+    language = State()
+    phone = State()
 
 
 class DeleteMovie(StatesGroup):
@@ -485,14 +541,14 @@ async def receive_movie_duration(message: Message, state: FSMContext):
     await message.answer("🖼 Poster rasmining to'g'ridan-to'g'ri URL manzilini yuboring. O'tkazish: /skip")
 
 
-async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = ""):
+async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, poster_url: str = "", video_url: str = ""):
     data = await state.get_data()
     await db.run(
-        "INSERT INTO movies(code, file_id, kind, title, norm, description, genre, year, duration, poster_url) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO movies(code, file_id, kind, title, norm, description, genre, year, duration, poster_url, video_url) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         data["code"], data["file_id"], data["kind"], data["title"], normalize(data["title"]),
         data.get("description", ""), data.get("genre", "Boshqa"), data.get("year"),
-        data.get("duration", ""), poster_url,
+        data.get("duration", ""), poster_url, video_url,
     )
     await state.clear()
     username = (await bot.me()).username
@@ -506,18 +562,37 @@ async def finish_movie_creation(message: Message, state: FSMContext, bot: Bot, p
 
 
 @admin.message(AddMovie.poster, Command("skip"))
-async def skip_movie_poster(message: Message, state: FSMContext, bot: Bot):
-    await finish_movie_creation(message, state, bot)
+async def skip_movie_poster(message: Message, state: FSMContext):
+    await state.update_data(poster_url="")
+    await state.set_state(AddMovie.stream)
+    await message.answer("🌐 Saytda to'g'ridan-to'g'ri ko'rish uchun MP4 video URL yuboring yoki /skip yozing.")
 
 
 @admin.message(AddMovie.poster, F.text)
-async def receive_movie_poster(message: Message, state: FSMContext, bot: Bot):
+async def receive_movie_poster(message: Message, state: FSMContext):
     url = message.text.strip()
     if not url.startswith(("https://", "http://")):
         await message.answer("Poster uchun to'liq http:// yoki https:// URL yuboring yoki /skip yozing.")
         return
-    await finish_movie_creation(message, state, bot, url[:1000])
+    await state.update_data(poster_url=url[:1000])
+    await state.set_state(AddMovie.stream)
+    await message.answer("🌐 Saytda to'g'ridan-to'g'ri ko'rish uchun MP4 video URL yuboring yoki /skip yozing.")
 
+
+@admin.message(AddMovie.stream, Command("skip"))
+async def skip_movie_stream(message: Message, state: FSMContext, bot: Bot):
+    data = await state.get_data()
+    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), "")
+
+
+@admin.message(AddMovie.stream, F.text)
+async def receive_movie_stream(message: Message, state: FSMContext, bot: Bot):
+    url = message.text.strip()
+    if not url.startswith(("https://", "http://")):
+        await message.answer("Video havolasi http:// yoki https:// bilan boshlanishi kerak. Yoki /skip yozing.")
+        return
+    data = await state.get_data()
+    await finish_movie_creation(message, state, bot, data.get("poster_url", ""), url[:2000])
 
 @admin.message(DeleteMovie.code, F.text)
 async def delete_movie_finish(message: Message, state: FSMContext):
@@ -570,6 +645,72 @@ async def help_command(message: Message):
     )
 
 
+@public.callback_query(F.data.startswith("lang:"))
+async def choose_language(callback: CallbackQuery, state: FSMContext):
+    language = callback.data.split(":", 1)[1]
+    if language not in {"uz", "ru", "en"}:
+        await callback.answer("Invalid language", show_alert=True)
+        return
+    user = callback.from_user
+    await db.run(
+        "INSERT INTO users(id, name, language, username, first_name, last_name, active, registered) "
+        "VALUES(?, ?, ?, ?, ?, ?, 1, 0) ON CONFLICT(id) DO UPDATE SET "
+        "language=excluded.language, username=excluded.username, first_name=excluded.first_name, "
+        "last_name=excluded.last_name, name=excluded.name, active=1",
+        user.id, user.full_name, language, user.username or "", user.first_name or "", user.last_name or "",
+    )
+    await state.set_state(Registration.phone)
+    labels = {"uz": "📱 Telefon raqamimni yuborish", "ru": "📱 Отправить номер телефона", "en": "📱 Share my phone number"}
+    prompts = {"uz": "Davom etish uchun telefon raqamingizni tugma orqali yuboring.", "ru": "Отправьте номер телефона с помощью кнопки ниже.", "en": "Please share your phone number using the button below."}
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.message.answer(
+        prompts[language],
+        reply_markup=ReplyKeyboardMarkup(
+            keyboard=[[KeyboardButton(text=labels[language], request_contact=True)]],
+            resize_keyboard=True, one_time_keyboard=True,
+        ),
+    )
+    await callback.answer()
+
+
+@public.message(Registration.phone, F.contact)
+async def complete_registration(message: Message, state: FSMContext, bot: Bot):
+    contact = message.contact
+    if not contact or contact.user_id != message.from_user.id:
+        language = await user_language(message.from_user.id)
+        await message.answer(translated(language, "Iltimos, faqat o'zingizning Telegram kontaktingizni yuboring.", "Отправьте только свой контакт Telegram.", "Please share only your own Telegram contact."))
+        return
+    user = message.from_user
+    row = await db.one("SELECT language FROM users WHERE id=?", user.id)
+    language = (row["language"] if row else "") or "uz"
+    photos = await bot.get_user_profile_photos(user.id, limit=1)
+    photo_file_id = ""
+    if photos.total_count and photos.photos:
+        photo_file_id = photos.photos[0][-1].file_id
+    await db.run(
+        "UPDATE users SET name=?, username=?, first_name=?, last_name=?, phone=?, photo_file_id=?, registered=1, active=1 WHERE id=?",
+        user.full_name, user.username or "", user.first_name or "", user.last_name or "",
+        contact.phone_number, photo_file_id, user.id,
+    )
+    registration_data = await state.get_data()
+    pending_code = int(registration_data.get("pending_code") or 0)
+    await state.clear()
+    messages = {
+        "uz": "✅ Ro'yxatdan o'tdingiz! FilmsIn.uz saytida ham shu Telegram profilingiz bilan avtomatik tanilasiz.",
+        "ru": "✅ Регистрация завершена! На FilmsIn.uz будет доступен этот же профиль Telegram.",
+        "en": "✅ Registration complete! The same Telegram profile will be available on FilmsIn.uz.",
+    }
+    await message.answer(messages.get(language, messages["uz"]), reply_markup=menu(user.id))
+    if pending_code and await subscription_gate(bot, user.id, pending_code):
+        await send_movie(bot, user.id, pending_code)
+
+
+@public.message(Registration.phone)
+async def require_contact(message: Message):
+    language = await user_language(message.from_user.id)
+    await message.answer(translated(language, "Iltimos, telefon raqamingizni pastdagi Telegram tugmasi orqali yuboring.", "Отправьте свой номер телефона кнопкой Telegram ниже.", "Please share your phone number using the Telegram button below."))
+
+
 @public.message(CommandStart())
 async def start_command(
     message: Message,
@@ -580,6 +721,17 @@ async def start_command(
     await state.clear()
     argument = command.args or ""
     code = int(argument) if is_movie_code(argument) else 0
+    existing = await db.one("SELECT registered, language FROM users WHERE id=?", message.from_user.id)
+    if not existing or not existing["registered"]:
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🇺🇿 O'zbekcha", callback_data="lang:uz")],
+            [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang:ru")],
+            [InlineKeyboardButton(text="🇬🇧 English", callback_data="lang:en")],
+        ])
+        await state.update_data(pending_code=code)
+        await state.set_state(Registration.language)
+        await message.answer("👋 FilmsIn'ga xush kelibsiz! Avval tilni tanlang:", reply_markup=keyboard)
+        return
 
     if not await subscription_gate(bot, message.from_user.id, code):
         return
@@ -587,7 +739,7 @@ async def start_command(
         await send_movie(bot, message.chat.id, code)
     else:
         await message.answer(
-            "👋 Salom! Kino <b>kodini</b> yoki <b>nomini</b> yuboring.",
+            translated(await user_language(message.from_user.id), "👋 Salom! Kino <b>kodini</b> yoki <b>nomini</b> yuboring.", "👋 Привет! Отправьте <b>код</b> или <b>название</b> фильма.", "👋 Hello! Send a movie <b>code</b> or <b>title</b>."),
             reply_markup=menu(message.from_user.id),
         )
 

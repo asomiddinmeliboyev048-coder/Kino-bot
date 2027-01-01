@@ -102,9 +102,10 @@
     <article class="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
       <button class="modal-close" data-close-modal aria-label="Yopish">×</button>
       <div class="detail-cover" id="detailCover"><div class="detail-cover-shade"></div><span class="detail-code" id="detailCode">#000</span></div>
-      <div class="detail-content"><span class="section-overline">FILMSIN KINO KARTASI</span><h2 id="detailTitle">Film nomi</h2><div class="detail-meta" id="detailMeta"></div><p id="detailDescription"></p><div class="detail-actions"><a class="btn btn-gold" id="watchTelegram" href="#" target="_blank" rel="noopener">▶ Telegram orqali ko‘rish</a><button class="btn btn-outline" id="saveMovie">♡ Saqlash</button></div></div>
+      <div class="detail-content"><span class="section-overline">FILMSIN KINO KARTASI</span><h2 id="detailTitle">Film nomi</h2><div class="detail-meta" id="detailMeta"></div><p id="detailDescription"></p><video class="detail-video" id="detailVideo" controls playsinline preload="metadata" hidden></video><div class="detail-actions"><a class="btn btn-gold" id="watchTelegram" href="#" target="_blank" rel="noopener">▶ Telegram orqali ko‘rish</a><button class="btn btn-outline" id="saveMovie">♡ Saqlash</button></div></div>
     </article>
   </div>
+  <section class="profile-panel" id="profilePanel" aria-hidden="true"><div class="profile-backdrop" data-close-profile></div><article class="profile-dialog" role="dialog" aria-modal="true" aria-labelledby="profileTitle"><button class="modal-close" data-close-profile aria-label="Yopish">×</button><span class="section-overline">FILMSIN ACCOUNT</span><h2 id="profileTitle">Shaxsiy profilingiz</h2><p id="profileHint">Telegram orqali kiring. Botda ro'yxatdan o'tgan profilingiz shu yerda ochiladi.</p><div id="telegramLogin"></div><div id="profileDetails" hidden></div></article></section>
   <div class="toast" id="toast" role="status"></div>
   <script src="./config.js"></script>
   <script src="./app.js" defer></script>
