@@ -403,6 +403,8 @@
     if ($("#searchSection").classList.contains("open")) closeSearchPanel();
     else openSearchPanel();
   });
+  let phoneVerificationTimer = null;
+
   function openProfile() {
     const panel = $("#profilePanel");
     panel.classList.add("open");
@@ -412,45 +414,57 @@
     host.hidden = false;
     $("#profileDetails").hidden = true;
     if (state.sessionToken) { syncProfileData(); return; }
-    if (!BOT_USERNAME) {
-      $("#profileHint").textContent = "Bot username konfiguratsiyada topilmadi.";
-      return;
-    }
-    const script = document.createElement("script");
-    script.async = true;
-    script.src = "https://telegram.org/js/telegram-widget.js?22";
-    script.setAttribute("data-telegram-login", BOT_USERNAME);
-    script.setAttribute("data-size", "large");
-    script.setAttribute("data-radius", "8");
-    script.setAttribute("data-request-access", "write");
-    script.setAttribute("data-onauth", "onFilmsInTelegramAuth(user)");
-    host.appendChild(script);
+    $("#profileHint").textContent = "Telegramda ro'yxatdan o'tgan telefon raqamingizni kiriting. Tasdiqlash aynan o'sha Telegram akkauntida amalga oshadi.";
+    host.innerHTML = '<form class="phone-login-form" id="phoneLoginForm"><label for="phoneLoginInput">Telefon raqami</label><input id="phoneLoginInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="+998 90 123 45 67" required><button class="btn btn-gold" type="submit">Telegram orqali tasdiqlash ↗</button><p>Raqamingiz botdagi tasdiqlangan raqam bilan mos bo‘lishi kerak.</p></form>';
+    $("#phoneLoginForm").addEventListener("submit", startPhoneVerification);
   }
 
-  window.onFilmsInTelegramAuth = async (telegramUser) => {
+  async function startPhoneVerification(event) {
+    event.preventDefault();
+    const host = $("#telegramLogin");
+    const phone = $("#phoneLoginInput").value.trim();
+    const button = event.submitter;
+    if (button) { button.disabled = true; button.textContent = "Tekshirilmoqda..."; }
     try {
-      const response = await fetch(apiUrl("/api/auth/telegram"), {
+      const response = await fetch(apiUrl("/api/auth/phone-start"), {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify(telegramUser)
+        body: JSON.stringify({ phone })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.message || data.error || "Telegram profilingiz topilmadi. Avval botda ro'yxatdan o'ting.");
-      state.sessionToken = data.session_token || "";
-      if (state.sessionToken) sessionStorage.setItem("filmsin:session", state.sessionToken);
-      const user = data.user;
-      const headers = { "Authorization": "Bearer " + state.sessionToken };
-      const saved = await fetch(apiUrl("/api/me/saved"), { headers }).then(r => r.json()).catch(() => ({ items: [] }));
-      const history = await fetch(apiUrl("/api/me/history"), { headers }).then(r => r.json()).catch(() => ({ items: [] }));
-      state.history = Array.isArray(history.items) ? history.items : [];
-      state.saved = [...new Set([...state.saved, ...(Array.isArray(saved.items) ? saved.items : [])])];
-      saveSaved();
-      showProfileDetails(user);
-      renderMovies();
+      if (!response.ok) throw new Error(data.message || data.error || "Tasdiqlashni boshlashda xatolik.");
+      host.innerHTML = '<div class="phone-verification-pending"><strong>Telegramda tasdiqlang</strong><p>Quyidagi tugmani bosing, bot ochilgach telefon raqamingizni Telegram tugmasi orqali yuboring.</p><a class="btn btn-gold" href="' + escapeHTML(data.bot_url) + '" target="_blank" rel="noopener">Telegram botni ochish ↗</a><small>Havola 5 daqiqa amal qiladi. Tasdiqlangach profilingiz avtomatik ochiladi.</small></div>';
+      pollPhoneVerification(data.token);
     } catch (error) {
-      showToast(error.message || "Kirishda xatolik yuz berdi.");
+      showToast(error.message || "Tasdiqlashda xatolik yuz berdi.");
+      if (button) { button.disabled = false; button.textContent = "Telegram orqali tasdiqlash ↗"; }
     }
-  };
+  }
+
+  function pollPhoneVerification(token) {
+    if (phoneVerificationTimer) clearTimeout(phoneVerificationTimer);
+    const check = async () => {
+      try {
+        const response = await fetch(apiUrl("/api/auth/phone-status?token=" + encodeURIComponent(token)), {
+          headers: { "Accept": "application/json" }
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || data.error || "Tasdiqlash muddati tugadi. Qaytadan urinib ko‘ring.");
+        if (data.status === "verified") {
+          state.sessionToken = data.session_token || "";
+          if (!state.sessionToken) throw new Error("Sayt sessiyasi yaratilmadi.");
+          sessionStorage.setItem("filmsin:session", state.sessionToken);
+          await syncProfileData();
+          if (state.sessionToken) showToast("Telegram profilingiz tasdiqlandi va saytga ulandi.");
+          return;
+        }
+        phoneVerificationTimer = setTimeout(check, 2000);
+      } catch (error) {
+        showToast(error.message || "Tasdiqlash holatini tekshirib bo‘lmadi.");
+      }
+    };
+    phoneVerificationTimer = setTimeout(check, 1800);
+  }
 
   document.addEventListener("change", async event => {
     if (event.target.id !== "profileLanguage" || !state.sessionToken) return;
